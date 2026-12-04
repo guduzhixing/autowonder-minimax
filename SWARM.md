@@ -18,6 +18,18 @@
 MiniMax 调用通道：`python3 ~/workspace/custom-connectors/custom.minimax/bin/minimax_api.py chat --model MiniMax-M4 --prompt-file <file>`
 （订阅 Key 由连接器托管，不落盘、不进仓库、不进日志。M4 编码能力已实测：四道递增难度题全满分，见 minimax-coding-bench。）
 
+## 极致模式（2026-12-04 用户定：MiniMax 为最高额度档，不省着用）
+
+额度不是约束，质量与速度才是。每条工单默认走满配流程：
+
+1. **动手前**：先让 M4 出一版方案/草案（短 prompt、给要点），执行 Agent 对照草案再动手——不许跳过。
+2. **完成后三镜审稿并行**：同一 diff 同时发三路 MiniMax 审查——正确性镜、兼容性镜（与上游行为差异）、
+   遗漏镜（守卫点/边界/文案同步），三路结论汇总后逐条裁决留痕。
+3. **测试失败先问 M4**：失败日志先交 M4 做根因分析（短 prompt + 关键日志片段），再动手修。
+4. **模型路由**：质量关键一律 M4；只有纯机械、批量、低风险的活才用 M3.1 Flash。
+5. **prompt 纪律**（实测教训）：给 MiniMax 的 prompt 要短、给要点不给全文；长 diff 只给关键片段；
+   max_tokens 给足，否则 M4 的思考会耗尽预算、正文为空。
+
 ## 协调规则（铁律）
 
 1. **工单即真相**：每个工作流一条 GitHub Issue；状态以 Issue/PR 为准，本文件与本地看板只是镜像。
