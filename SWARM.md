@@ -29,6 +29,11 @@ MiniMax 调用通道：`python3 ~/workspace/custom-connectors/custom.minimax/bin
 4. **模型路由**：质量关键一律 M4；只有纯机械、批量、低风险的活才用 M3.1 Flash。
 5. **prompt 纪律**（实测教训）：给 MiniMax 的 prompt 要短、给要点不给全文；长 diff 只给关键片段；
    max_tokens 给足，否则 M4 的思考会耗尽预算、正文为空。
+6. **MiniMax 优先产线**（2026-12-05 用户令：让更多 Agent 用 MiniMax）：分工定版为
+   「MiniMax 做生产、Muse 做编排与核验」——凡边界清晰的生产单元（代码初稿、脚本、测试用例、
+   日志初判、文案）默认先交 M4/Flash 产出，多个单元并行发多个 M4 实例同时干；
+   Muse Agent 只做拆解、审校、集成、跑测试与最终裁决，不与 MiniMax 抢生产。
+   直产 prompt 必须携带既有类型的真实签名（#7 教训：否则对题不对码）。
 
 ## 协调规则（铁律）
 
