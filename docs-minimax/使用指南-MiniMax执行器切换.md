@@ -102,3 +102,25 @@ ANTHROPIC_AUTH_TOKEN=<你的 MiniMax 订阅 Key>
 属配置级改动（issue #4）：在服务端配置 `application-local.yml` 对应项中把
 `ANTHROPIC_BASE_URL` 改为 `https://api.minimax.cn/anthropic`、`ANTHROPIC_AUTH_TOKEN` 填订阅 Key、
 `ANTHROPIC_MODEL` 改为 `MiniMax-M4` 后重启服务端即可；不改则保持官方端点行为不变。
+
+## 8. 适配器部署形态（daemon 派单后端的现实约束与对策）
+
+> 2026-12-05 真机实证结论：官方 Runtime daemon（0.3.48 / 0.3.53）的派单后端只有一张
+> 编译期静态 provider 表（仅 qoder / qodercn），`claude` 的 ACP 实现只存在于会话层、
+> 不在派单路径上——也就是说当前任何 daemon 版本都无法以 claude provider 执行平台派单，
+> 这是上游服务端与 Runtime 的不一致，需等上游新版 daemon 补表。
+>
+> 在上游修复前，生产可用的形态是**适配器方案**（已在本项目最小平台上全链路验穿：
+> 派单 → 下载任务包 → 执行 → 产出上传 → 结果回报确认）：
+>
+> 1. 执行器按 Qoder 家族正常注册上线；
+> 2. 在执行机设置环境变量 `AUTOWONDER_QODER_CLI` 指向仓库 `adapter/qodercli-shim.sh`（垫片）；
+> 3. 垫片应答 daemon 的 `--version`（≥1.1.65）与 `--list-models` 探测，其余调用设置
+>    `ANTHROPIC_BASE_URL`（指向 MiniMax 或本地鉴权代理）、`ANTHROPIC_MODEL=MiniMax-M4`、
+>    `CLAUDE_CONFIG_DIR`（指向 `adapter/claude-config/`，内含工具权限放行规则，解决适配器
+>    权限模式与 daemon 互问被拒的问题）后，exec `@zed-industries/claude-code-acp` 适配器，
+>    由它拉起 Claude Code 用 MiniMax 执行任务；
+> 4. 平台派发的 checkpoint 回执需按 daemon 契约回显序号与存档哈希（真实平台服务端原生支持，
+>    自研对接端需注意）。
+>
+> 上游 daemon 补上 claude 派单支持后，可回归正文的直连形态，垫片即可下线。
