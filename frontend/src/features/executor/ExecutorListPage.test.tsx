@@ -711,7 +711,7 @@ describe('ExecutorListPage', () => {
     expect(screen.getByText('Qoder CLI')).toBeInTheDocument();
     expect(screen.getByText('Qoder CLI CN')).toBeInTheDocument();
     expect(screen.getByText('Claude Code')).toBeInTheDocument();
-    expect(screen.queryByText('Codex CLI')).not.toBeInTheDocument();
+    expect(screen.getByText('Codex CLI')).toBeInTheDocument();
     expect(screen.queryByText('Cursor CLI')).not.toBeInTheDocument();
     expect(screen.getByText('记忆模式')).toBeInTheDocument();
     expect(screen.getByText('Claude 模型')).toBeInTheDocument();
@@ -1099,11 +1099,11 @@ describe('ExecutorListPage', () => {
     expect(isClientKindMissing('CLAUDE_CODE')).toBe(false);
   });
 
-  it('restricts creatable client kinds to Claude Code first, then the two Qoder CLIs', () => {
-    expect(CREATABLE_CLIENT_KINDS.map((kind) => kind.value)).toEqual(['CLAUDE_CODE', 'QODER_CN_CLI', 'QODER_CLI']);
+  it('restricts creatable client kinds to the registry order: Claude, Qoder CN, Qoder, Codex', () => {
+    expect(CREATABLE_CLIENT_KINDS.map((kind) => kind.value)).toEqual(['CLAUDE_CODE', 'QODER_CN_CLI', 'QODER_CLI', 'CODEX_CLI']);
   });
 
-  it('offers Claude Code and Qoder kinds in the create modal while the list keeps rendering legacy kinds', async () => {
+  it('offers Claude Code, Qoder and Codex kinds in the create modal while the list keeps rendering legacy kinds', async () => {
     const user = userEvent.setup();
     server.use(
       http.get('/api/agents', () => HttpResponse.json({
@@ -1126,7 +1126,7 @@ describe('ExecutorListPage', () => {
     expect(within(createDialog).getByText('Qoder CLI')).toBeInTheDocument();
     expect(within(createDialog).getByText('Qoder CLI CN')).toBeInTheDocument();
     expect(within(createDialog).getByText('Claude Code')).toBeInTheDocument();
-    expect(within(createDialog).queryByText('Codex CLI')).not.toBeInTheDocument();
+    expect(within(createDialog).getByText('Codex CLI')).toBeInTheDocument();
     expect(within(createDialog).queryByText('Cursor CLI')).not.toBeInTheDocument();
   });
 
@@ -2190,6 +2190,75 @@ describe('ExecutorListPage', () => {
     await user.click(await screen.findByRole('button', { name: /启动命令/ }));
     const startupDialog = await findModalByTitle('启动命令 · cn-runner');
     await expectContextWindowSelected(startupDialog, '1M', '1000000');
+  }, CREATE_FLOW_TIMEOUT);
+
+  // 与 submitCreateForm 相同的创建流程，但依次点击多个类型卡片，用于验证家族切换时的整组重置
+  async function submitCreateFormAfterKindSwitches(
+    user: ReturnType<typeof userEvent.setup>,
+    options: { name: string; kindLabels: string[]; contextWindowLabel: string },
+  ) {
+    await user.click(await screen.findByRole('button', { name: /新建执行器/ }));
+    const dialog = await findModalByTitle('新建执行器');
+    for (const label of options.kindLabels) {
+      await user.click(within(dialog).getByText(label));
+    }
+    await user.click(formItemSelect(dialog, '归属 Agent'));
+    await user.click(await screen.findByText('Alpha（未编队）', { selector: '.ant-select-item-option-content' }));
+    await user.click(formItemSelect(dialog, '上下文窗口'));
+    await user.click(await screen.findByText(options.contextWindowLabel, { selector: '.ant-select-item-option-content' }));
+    await user.type(within(dialog).getByRole('textbox', { name: '执行器名称' }), options.name);
+    await user.click(within(dialog).getByRole('button', { name: 'OK' }));
+    return findModalByTitle('执行器创建成功');
+  }
+
+  it('creates a Codex executor with the MiniMax defaults', async () => {
+    const user = userEvent.setup();
+    const createBodies: Record<string, unknown>[] = [];
+    serveCreateFlow([{ name: 'codex-runner', clientKind: 'CODEX_CLI' }], createBodies);
+    renderPage();
+
+    const issuedDialog = await submitCreateForm(user, {
+      name: 'codex-runner', contextWindowLabel: '1M', clientKindLabel: 'Codex CLI',
+    });
+    expect(previewedCommand(issuedDialog)).toContain('--provider codex');
+    await closeIssuedDialogWithoutCopying(user, issuedDialog);
+
+    expect(createBodies).toHaveLength(1);
+    expect(createBodies[0]).toMatchObject({
+      name: 'codex-runner', clientKind: 'CODEX_CLI', memoryMode: 'platform',
+      model: 'MiniMax-M4', reasoningEffort: 'medium', contextWindow: '1000000',
+    });
+    expect(unexpectedLocalStorageKeys()).toEqual([]);
+  }, CREATE_FLOW_TIMEOUT);
+
+  it('resets the whole launch triple when switching families in the create modal', async () => {
+    const user = userEvent.setup();
+    const createBodies: Record<string, unknown>[] = [];
+    serveCreateFlow([
+      { name: 'switch-to-codex', clientKind: 'CODEX_CLI' },
+      { name: 'switch-to-qoder', clientKind: 'QODER_CLI' },
+    ], createBodies);
+    renderPage();
+
+    // Qoder -> Codex：Qoder 的 auto 不得残留，整组回到 MiniMax 默认
+    const firstIssued = await submitCreateFormAfterKindSwitches(user, {
+      name: 'switch-to-codex', kindLabels: ['Qoder CLI', 'Codex CLI'], contextWindowLabel: '1M',
+    });
+    await closeIssuedDialogWithoutCopying(user, firstIssued);
+    expect(createBodies[0]).toMatchObject({
+      name: 'switch-to-codex', clientKind: 'CODEX_CLI',
+      model: 'MiniMax-M4', reasoningEffort: 'medium', contextWindow: '1000000',
+    });
+
+    // Codex -> Qoder：MiniMax-M4 不得残留，整组回到 Qoder 默认（auto）
+    const secondIssued = await submitCreateFormAfterKindSwitches(user, {
+      name: 'switch-to-qoder', kindLabels: ['Codex CLI', 'Qoder CLI'], contextWindowLabel: '1M',
+    });
+    await closeIssuedDialogWithoutCopying(user, secondIssued);
+    expect(createBodies[1]).toMatchObject({
+      name: 'switch-to-qoder', clientKind: 'QODER_CLI',
+      model: 'auto', reasoningEffort: 'medium', contextWindow: '1000000',
+    });
   }, CREATE_FLOW_TIMEOUT);
 
   it('never writes an executor startup preference into browser storage', async () => {
