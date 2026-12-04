@@ -1,0 +1,196 @@
+package com.aliyun.autowonder.executor;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Optional;
+
+public record ExecutorProviderDescriptor(
+        String clientKind,
+        String provider,
+        String labelKey,
+        String descriptionKey,
+        ModelSource modelSource,
+        List<String> staticModels,
+        String defaultModel,
+        String defaultCreateModel,
+        List<Integer> contextWindows,
+        Integer defaultContextWindow,
+        List<String> reasoningEfforts,
+        LaunchArgPolicy launchArgPolicy,
+        boolean catalogFeature,
+        boolean creatable
+) {
+
+    public enum ModelSource {
+        CATALOG,
+        STATIC,
+        FREEFORM
+    }
+
+    public record LaunchArgPolicy(
+            boolean model,
+            boolean reasoningEffort,
+            boolean contextWindow
+    ) {
+        public static final LaunchArgPolicy NONE =
+                new LaunchArgPolicy(false, false, false);
+
+        public static final LaunchArgPolicy FULL =
+                new LaunchArgPolicy(true, true, true);
+
+        public static final LaunchArgPolicy MODEL_AND_REASONING =
+                new LaunchArgPolicy(true, true, false);
+    }
+
+    private static final Map<String, ExecutorProviderDescriptor> REGISTRY = buildRegistry();
+
+    public ExecutorProviderDescriptor {
+        staticModels = copyOrEmpty(staticModels);
+        contextWindows = copyOrEmpty(contextWindows);
+        reasoningEfforts = copyOrEmpty(reasoningEfforts);
+    }
+
+    public static Optional<ExecutorProviderDescriptor> forClientKind(String raw) {
+        if (raw == null) {
+            return Optional.empty();
+        }
+
+        String normalized = raw.trim().toUpperCase(Locale.ROOT);
+        if (normalized.isEmpty()) {
+            return Optional.empty();
+        }
+
+        return Optional.ofNullable(REGISTRY.get(normalized));
+    }
+
+    public static Optional<ExecutorProviderDescriptor> forProvider(String raw) {
+        if (raw == null) {
+            return Optional.empty();
+        }
+
+        String normalized = raw.trim().toLowerCase(Locale.ROOT);
+        if (normalized.isEmpty()) {
+            return Optional.empty();
+        }
+
+        return REGISTRY.values().stream()
+                .filter(descriptor -> normalized.equals(descriptor.provider()))
+                .findFirst();
+    }
+
+    public static List<ExecutorProviderDescriptor> creatableKinds() {
+        return REGISTRY.values().stream()
+                .filter(ExecutorProviderDescriptor::creatable)
+                .toList();
+    }
+
+    public List<String> staticModelOptions() {
+        return new ArrayList<>(staticModels);
+    }
+
+    private static Map<String, ExecutorProviderDescriptor> buildRegistry() {
+        Map<String, ExecutorProviderDescriptor> registry = new LinkedHashMap<>();
+
+        register(registry, new ExecutorProviderDescriptor(
+                "CLAUDE_CODE",
+                "claude",
+                "executor.option.client.claude_code.label",
+                "executor.option.client.claude_code.description",
+                ModelSource.STATIC,
+                List.of("MiniMax-M4", "MiniMax-M3.1-Flash"),
+                "MiniMax-M4",
+                "MiniMax-M4",
+                List.of(1_000_000),
+                1_000_000,
+                List.of("low", "medium", "high", "xhigh", "max"),
+                LaunchArgPolicy.NONE,
+                false,
+                true
+        ));
+
+        register(registry, new ExecutorProviderDescriptor(
+                "QODER_CLI",
+                "qoder",
+                "executor.option.client.qoder_cli.label",
+                "executor.option.client.qoder_cli.description",
+                ModelSource.CATALOG,
+                List.of(),
+                "qmodel_latest",
+                null,
+                List.of(1_000_000, 512_000, 256_000),
+                260_000,
+                List.of("none", "low", "medium", "high", "xhigh", "max"),
+                LaunchArgPolicy.FULL,
+                true,
+                true
+        ));
+
+        register(registry, new ExecutorProviderDescriptor(
+                "QODER_CN_CLI",
+                "qodercn",
+                "executor.option.client.qoder_cn_cli.label",
+                "executor.option.client.qoder_cn_cli.description",
+                ModelSource.CATALOG,
+                List.of(),
+                "auto",
+                null,
+                List.of(1_000_000, 512_000, 256_000),
+                260_000,
+                List.of("none", "low", "medium", "high", "xhigh", "max"),
+                LaunchArgPolicy.FULL,
+                true,
+                true
+        ));
+
+        register(registry, new ExecutorProviderDescriptor(
+                "CODEX_CLI",
+                "codex",
+                "executor.option.client.codex_cli.label",
+                "executor.option.client.codex_cli.description",
+                ModelSource.STATIC,
+                List.of("MiniMax-M4", "MiniMax-M3.1-Flash"),
+                "MiniMax-M4",
+                "MiniMax-M4",
+                List.of(1_000_000),
+                1_000_000,
+                List.of("low", "medium", "high", "xhigh", "max"),
+                LaunchArgPolicy.MODEL_AND_REASONING,
+                false,
+                true
+        ));
+
+        register(registry, new ExecutorProviderDescriptor(
+                "CURSOR_CLI",
+                "cursor",
+                null,
+                null,
+                ModelSource.FREEFORM,
+                List.of(),
+                null,
+                null,
+                List.of(),
+                null,
+                List.of("none", "low", "medium", "high", "xhigh", "max"),
+                LaunchArgPolicy.NONE,
+                false,
+                false
+        ));
+
+        return Collections.unmodifiableMap(registry);
+    }
+
+    private static void register(
+            Map<String, ExecutorProviderDescriptor> registry,
+            ExecutorProviderDescriptor descriptor
+    ) {
+        registry.put(descriptor.clientKind().toUpperCase(Locale.ROOT), descriptor);
+    }
+
+    private static <T> List<T> copyOrEmpty(List<T> values) {
+        return values == null ? List.of() : List.copyOf(values);
+    }
+}

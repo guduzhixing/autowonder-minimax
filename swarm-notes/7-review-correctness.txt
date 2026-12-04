@@ -1,0 +1,5 @@
+1. 注册表与目录映射不一致：新增/重复注册、查不到描述符，或 `CATALOG` 缺少 `catalogFeature`、多个 provider 共用同一 feature 时，会导致空指针或错误映射；启动时校验全枚举、唯一性及字段不变量，未命中立即失败。
+2. `ModelSource` 三态处理不完整：`launchOptions` 若按 CATALOG/非 CATALOG 二分，FREEFORM 会误用静态表，dispatch 跳过 STATIC/FREEFORM 复验还会放行陈旧或伪造模型；所有入口显式三路分支，并按实时目录、静态表、自由输入约束分别复验。
+3. `creatable` 未成为最终门禁：若该字段只过滤选项或未被创建链路消费，绕过 UI 或直接 dispatch 仍可创建不可创建的 family；在唯一创建/派发入口强制校验，并覆盖全部 family。
+4. 按 policy 存取配置会残留或误读字段：切换 family 或 policy 从宽变窄时，旧 model/reasoning/context/token 值可能继续落库、读回并参与启动；写入时原子清空禁用字段，读写双向校验必填与可空组合。
+5. argv policy 未表达值约束：model/reasoning 为空或非法时仍可能生成错误参数，CODEX_CLI 也可能因默认分支多发或少发；组装前校验值、参数名和顺序，并为 CODEX_CLI 做精确两参快照测试。

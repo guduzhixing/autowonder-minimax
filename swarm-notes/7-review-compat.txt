@@ -1,0 +1,6 @@
+1. 注册表查找与字段映射偏离旧集合：大小写、null、未知值及 CURSOR_CLI 可能使 isQoderFamily/isClaudeFamily 的真值表变化，影响既有路由与模型源判定；建议以旧实现为基准做全量真值表对照，并固定每个 clientKind 的 modelSource/launchArgPolicy/catalogFeature/creatable。
+2. launchOptions/argv 行为漂移：描述符默认值或策略映射可能改变三种既有执行器的字段、空值语义、参数顺序或可执行文件，影响启动命令逐项一致；建议增加改造前后深比较及 argv 黄金测试，覆盖 null/空集合/默认值和异常分支。
+3. 配置存取回归：描述符化可能改变配置键、默认值、序列化格式或读写分支，导致既有配置丢失、覆盖或无法回读；建议用三种执行器的旧配置夹具验证 read→write→reload，并断言键集合、值类型、默认值及序列化结果完全一致。
+4. CURSOR_CLI 历史行被 creatable 误伤：若 creatable=false 同时参与解析、校验、更新或配置访问，存量 DB 行可能从“可识别 provider”变成“非法 clientKind”，或被意外暴露到新建入口；建议将历史可解析性与新建资格严格分离，并用历史行覆盖查询、更新、配置读取和 provider 解析。
+5. 描述符列表及公开垫片契约变化：reasoning/context/claudeModels() 的顺序、重复项、默认值、可变性和空值处理可能与旧常量不同，影响 UI 选项及配置校验；建议对 [max,xhigh,high,medium,low(,none)]、窗口值、Qoder 默认 260000 及 claudeModels() 做逐项快照，并避免暴露可被修改的共享列表。
+6. 17009 文案及可创建类型枚举变化：新增 CODEX_CLI 可能破坏按完整文案或类型顺序断言的客户端、测试和日志解析，并可能改变既有枚举迭代顺序；建议确认该文案是否属于稳定外部契约，若兼容优先则保留旧版本响应，否则版本化变更并固定原有类型顺序、仅增量追加 CODEX_CLI。

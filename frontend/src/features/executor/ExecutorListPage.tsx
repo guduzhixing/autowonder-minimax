@@ -34,11 +34,20 @@ import { ApiError } from '@/shared/types/common';
 import type { ColumnsType } from 'antd/es/table';
 import {
   chooseQoderModel,
+  isClaudeModel,
   qoderOptionsForModel,
   qoderProviderForClientKind,
   resolveQoderModelOptions,
   resolveQoderLaunchOptions,
 } from './qoderOptions';
+import {
+  CREATABLE_CLIENT_KIND_ORDER,
+  defaultLaunchOptionsForKind,
+  isStaticModelClientKind,
+  optionsForModel,
+  resolveLaunchOptionsForKind,
+  staticModelOptionsForClientKind,
+} from './executorOptions';
 import { useAccessCommand } from '@/shared/auth/useAccessCommand';
 import { useAuthStore } from '@/shared/auth/store';
 import { copyTextToClipboard } from '@/shared/lib/clipboard';
@@ -61,13 +70,27 @@ export function isQoderClientKind(kind?: string | null): boolean {
   return kind === 'QODER_CLI' || kind === 'QODER_CN_CLI';
 }
 
+export function isClaudeClientKind(kind?: string | null): boolean {
+  return kind === 'CLAUDE_CODE';
+}
+
+export function isCodexClientKind(kind?: string | null): boolean {
+  return kind === 'CODEX_CLI';
+}
+
 // 0.8 及更早版本创建的执行器 client_kind 可为 NULL/空白（历史数据），这类执行器需要先补齐类型
 export function isClientKindMissing(kind?: string | null): boolean {
   return !kind || !kind.trim();
 }
 
-// 新建执行器仅开放 Qoder 系执行器，其余类型在列表中仍正常展示
-export const CREATABLE_CLIENT_KINDS = CLIENT_KINDS.filter((k) => isQoderClientKind(k.value));
+// 新建执行器开放的家族与顺序由 executorOptions 的描述符注册表单一定义（与服务端一致）：
+// Claude Code 第一（默认），Qoder 两项保持原相对顺序，Codex 最后；其余类型在列表中仍正常展示。
+export const CREATABLE_CLIENT_KINDS = CREATABLE_CLIENT_KIND_ORDER
+  .map((value) => clientKindMap[value])
+  .filter(Boolean);
+
+// 创建弹窗默认家族（Claude Code）的完整默认参数组，来自通用解析层。
+const CLAUDE_CREATE_DEFAULTS = defaultLaunchOptionsForKind('CLAUDE_CODE');
 
 const EXECUTORS_VIEW_STORAGE_KEY = 'autowonder.executors.view';
 const EXECUTORS_VIEW_OPTIONS = ['agent', 'squad'] as const;
@@ -438,6 +461,37 @@ export function ExecutorListPage() {
     enabled: createQoderProvider === 'qodercn' || startupQoderProvider === 'qodercn',
     retry: false,
   });
+  // STATIC 家族（Claude Code / Codex，共用 MiniMax 静态表）无目录请求；
+  // staticModelOptionsForClientKind 返回注册表中的共享常量，引用稳定。
+  const createIsStaticKind = isStaticModelClientKind(clientKind);
+  const createStaticModelOptions = staticModelOptionsForClientKind(clientKind);
+
+  // 切换到 STATIC 家族时把模型三项整组重置为该家族口径，防止他家族的 auto/none/260000 残留串味；
+  // 与 Qoder 目录 effect 互斥（provider 非 qoder 时该 effect 直接 return），不会被异步目录覆盖。
+  useEffect(() => {
+    if (!createModalOpen || !createIsStaticKind) return;
+    const currentModel = form.getFieldValue('model');
+    // 当前模型不属于该家族（刚从其他家族切过来）时整组回到家族默认值；
+    // 已是该家族模型时只修复不合法的推理/上下文，保留用户已选的有效值。
+    const resolved = createStaticModelOptions.some((option) => option.value === currentModel)
+      ? resolveLaunchOptionsForKind(clientKind, currentModel, form.getFieldsValue())
+      : defaultLaunchOptionsForKind(clientKind);
+    const current = form.getFieldsValue();
+    if (resolved.model === current.model
+      && resolved.reasoningEffort === current.reasoningEffort
+      && resolved.contextWindow === current.contextWindow) return;
+    form.setFieldsValue(resolved);
+  }, [createModalOpen, createIsStaticKind, clientKind, createStaticModelOptions, form]);
+
+  // 反向切换同理：从 STATIC 家族切回 Qoder 时，若当前模型还是 MiniMax 残留，整组回到 Qoder 家族
+  // 默认值（auto/medium/260000），随后既有目录 effect 再按目录细化模型；目录轮换导致的失效
+  // 模型不是 MiniMax id，不触发本重置，保留原有「保留合法已选值」的行为。
+  useEffect(() => {
+    if (!createModalOpen || !isQoderClientKind(clientKind)) return;
+    if (!isClaudeModel(form.getFieldValue('model'))) return;
+    form.setFieldsValue(resolveQoderLaunchOptions('auto', {}));
+  }, [createModalOpen, clientKind, form]);
+
   const qoderCatalogModels = qoderCatalogQuery.isError ? undefined : qoderCatalogQuery.data?.models;
   const qoderCnCatalogModels = qoderCnCatalogQuery.isError ? undefined : qoderCnCatalogQuery.data?.models;
   const createQoderModelOptions = useMemo(() => resolveQoderModelOptions(
@@ -730,6 +784,8 @@ export function ExecutorListPage() {
 
   const startupQoderOptions = qoderOptionsForModel(startupQoderModel);
   const qoderModelOptions = qoderOptionsForModel(qoderModel);
+  // 仅 STATIC 家族需要通用层的选项空间；其他家族走 Qoder facade，避免对注册表外 kind 做无谓解析。
+  const staticModelOptions = createIsStaticKind ? optionsForModel(clientKind, qoderModel) : qoderModelOptions;
 
   let startupPreview = '';
   if (startupTarget) {
@@ -1215,14 +1271,13 @@ export function ExecutorListPage() {
             <Button type="primary" icon={<AwStrokeIcon name="plus" />} onClick={() => {
               runAccessCommand('READ_WRITE', t('create'), () => {
                 form.resetFields();
-                const defaults = qoderOptionsForModel('auto');
                 form.setFieldsValue({
                   agentId: selectedAgentId,
-                  clientKind: 'QODER_CLI',
+                  clientKind: 'CLAUDE_CODE',
                   memoryMode: 'platform',
-                  model: 'auto',
-                  reasoningEffort: defaults.defaultReasoningEffort,
-                  contextWindow: defaults.defaultContextWindow,
+                  model: CLAUDE_CREATE_DEFAULTS.model,
+                  reasoningEffort: CLAUDE_CREATE_DEFAULTS.reasoningEffort,
+                  contextWindow: CLAUDE_CREATE_DEFAULTS.contextWindow,
                 });
                 setCreateModalOpen(true);
               }, 'EXECUTOR');
@@ -1333,9 +1388,9 @@ export function ExecutorListPage() {
         onOk={handleCreate} onCancel={() => setCreateModalOpen(false)}
         confirmLoading={createMut.isPending}>
         <Form form={form} layout="vertical" className="executor-form" initialValues={{
-          clientKind: 'QODER_CLI', memoryMode: 'platform', maxConcurrentDispatches: 5, model: 'auto',
-          reasoningEffort: qoderOptionsForModel('auto').defaultReasoningEffort,
-          contextWindow: qoderOptionsForModel('auto').defaultContextWindow,
+          clientKind: 'CLAUDE_CODE', memoryMode: 'platform', maxConcurrentDispatches: 5, model: CLAUDE_CREATE_DEFAULTS.model,
+          reasoningEffort: CLAUDE_CREATE_DEFAULTS.reasoningEffort,
+          contextWindow: CLAUDE_CREATE_DEFAULTS.contextWindow,
         }}>
           <div className="executor-form-row">
             <Form.Item label={t('owningAgent')} name="agentId" rules={[{ required: true, message: t('selectOwningAgent') }]}>
@@ -1365,18 +1420,21 @@ export function ExecutorListPage() {
               ]} />
             </Form.Item>
           </div>
-          {isQoderClientKind(clientKind) && (
+          {(isQoderClientKind(clientKind) || createIsStaticKind) && (
             <div className="executor-form-row">
-              <Form.Item label={t('qoderModel')} name="model" rules={[{ required: true, message: t('selectModel') }]}>
-                <Select options={createQoderModelOptions} onChange={(model) => {
-                  form.setFieldsValue(resolveQoderLaunchOptions(model, form.getFieldsValue()));
+              <Form.Item label={createIsStaticKind ? (isCodexClientKind(clientKind) ? t('codexModel') : t('claudeModel')) : t('qoderModel')} name="model"
+                rules={[{ required: true, message: createIsStaticKind ? (isCodexClientKind(clientKind) ? t('selectCodexModel') : t('selectClaudeModel')) : t('selectModel') }]}>
+                <Select options={createIsStaticKind ? createStaticModelOptions : createQoderModelOptions} onChange={(model) => {
+                  form.setFieldsValue(createIsStaticKind
+                    ? resolveLaunchOptionsForKind(clientKind, model, form.getFieldsValue())
+                    : resolveQoderLaunchOptions(model, form.getFieldsValue()));
                 }} />
               </Form.Item>
               <Form.Item label={t('reasoning')} name="reasoningEffort" rules={[{ required: true, message: t('required') }]}>
-                <Select options={qoderModelOptions.reasoningEfforts} />
+                <Select options={createIsStaticKind ? staticModelOptions.reasoningEfforts : qoderModelOptions.reasoningEfforts} />
               </Form.Item>
               <Form.Item label={t('context')} name="contextWindow" rules={[{ required: true, message: t('required') }]}>
-                <Select options={qoderModelOptions.contextWindows} />
+                <Select options={createIsStaticKind ? staticModelOptions.contextWindows : qoderModelOptions.contextWindows} />
               </Form.Item>
             </div>
           )}

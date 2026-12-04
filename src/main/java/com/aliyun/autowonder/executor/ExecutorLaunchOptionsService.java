@@ -27,8 +27,10 @@ public class ExecutorLaunchOptionsService {
 
     private static final Logger log = LoggerFactory.getLogger(ExecutorLaunchOptionsService.class);
 
+    public static final String CLIENT_KIND_CLAUDE_CODE = "CLAUDE_CODE";
     public static final String CLIENT_KIND_QODER_CLI = "QODER_CLI";
     public static final String CLIENT_KIND_QODER_CN_CLI = "QODER_CN_CLI";
+    public static final String CLIENT_KIND_CODEX_CLI = "CODEX_CLI";
     public static final String PROVIDER_QODER = "qoder";
     public static final String PROVIDER_QODER_CN = "qodercn";
     public static final String PROVIDER_CLAUDE = "claude";
@@ -46,25 +48,36 @@ public class ExecutorLaunchOptionsService {
      * in Redis, so this is only a hint: {@link #chooseModel} demotes it once the catalog stops offering it.
      */
     public static final String DEFAULT_MODEL = "qmodel_latest";
+    /**
+     * The Claude Code family runs on MiniMax models through the Anthropic-compatible endpoint, so its defaults
+     * are the MiniMax ids rather than Qoder catalog ids. MiniMax-M4 offers a 1M context window.
+     */
+    public static final String MINIMAX_DEFAULT_MODEL = "MiniMax-M4";
+    public static final String MINIMAX_FLASH_MODEL = "MiniMax-M3.1-Flash";
     public static final String DEFAULT_CONTEXT_WINDOW = "260000";
+    public static final String CLAUDE_DEFAULT_CONTEXT_WINDOW = "1000000";
     public static final String DEFAULT_REASONING_EFFORT = "medium";
     public static final String ULTIMATE_MODEL = "ultimate";
     public static final String ULTIMATE_REASONING_EFFORT = "high";
 
-    /** Client kinds an operator may create; the page hides every other kind from the create form. */
-    private static final List<SelectOptionVO> CREATABLE_CLIENT_KINDS = List.of(
-            new SelectOptionVO(CLIENT_KIND_QODER_CLI, "Qoder CLI", "国际版 Qoder CLI 执行器"),
-            new SelectOptionVO(CLIENT_KIND_QODER_CN_CLI, "Qoder CLI CN", "国内版 Qoder CLI 执行器"));
+    /**
+     * Client kinds an operator may create; the page hides every other kind from the create form. The list is
+     * derived from the {@link ExecutorProviderDescriptor} registry, whose first creatable entry (CLAUDE_CODE)
+     * is the create default, so a new executor defaults to the Claude Code harness backed by MiniMax.
+     */
+    private static final List<SelectOptionVO> CREATABLE_CLIENT_KINDS = ExecutorProviderDescriptor.creatableKinds()
+            .stream()
+            .map(descriptor -> new SelectOptionVO(descriptor.clientKind(), descriptor.label(),
+                    descriptor.description()))
+            .toList();
 
     private static final Map<String, String> PROVIDER_BY_CLIENT_KIND;
 
     static {
         Map<String, String> providers = new LinkedHashMap<>();
-        providers.put(CLIENT_KIND_QODER_CN_CLI, PROVIDER_QODER_CN);
-        providers.put(CLIENT_KIND_QODER_CLI, PROVIDER_QODER);
-        providers.put("CLAUDE_CODE", PROVIDER_CLAUDE);
-        providers.put("CODEX_CLI", PROVIDER_CODEX);
-        providers.put("CURSOR_CLI", PROVIDER_CURSOR);
+        for (ExecutorProviderDescriptor descriptor : ExecutorProviderDescriptor.all()) {
+            providers.put(descriptor.clientKind(), descriptor.provider());
+        }
         PROVIDER_BY_CLIENT_KIND = Map.copyOf(providers);
     }
 
@@ -112,10 +125,17 @@ public class ExecutorLaunchOptionsService {
     }
 
     public static List<SelectOptionVO> creatableClientKinds() {
-        return CREATABLE_CLIENT_KINDS.stream().map(option -> new SelectOptionVO(option.getValue(),
-                option.getLabel(), SystemMessages.render(CLIENT_KIND_QODER_CLI.equals(option.getValue())
-                        ? "executor.option.client.qoder_cli.description" : "executor.option.client.qoder_cn_cli.description",
-                null, option.getDescription()))).toList();
+        return CREATABLE_CLIENT_KINDS.stream().map(option -> {
+            ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forClientKind(option.getValue());
+            return new SelectOptionVO(option.getValue(),
+                    SystemMessages.render(descriptor.labelKey(), null, option.getLabel()),
+                    SystemMessages.render(descriptor.descriptionKey(), null, option.getDescription()));
+        }).toList();
+    }
+
+    /** The static MiniMax model list offered for the Claude Code family, as fresh copies. */
+    public static List<SelectOptionVO> claudeModels() {
+        return ExecutorProviderDescriptor.forClientKind(CLIENT_KIND_CLAUDE_CODE).staticModelOptions();
     }
 
     public static List<String> creatableClientKindValues() {
@@ -146,22 +166,30 @@ public class ExecutorLaunchOptionsService {
         return provider == null ? PROVIDER_CLAUDE : provider;
     }
 
+    /**
+     * Compatibility shim over the descriptor registry: the Qoder family is exactly the set of providers whose
+     * descriptor carries the catalog feature. Kept for callers outside the executor package that have not
+     * migrated to descriptor lookups yet.
+     */
     public static boolean isQoderFamily(String provider) {
-        return PROVIDER_QODER.equals(provider) || PROVIDER_QODER_CN.equals(provider);
+        ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forProvider(provider);
+        return descriptor != null && descriptor.catalogFeature();
     }
 
     /** Returns the canonical client kind, or null when the page would not offer it. */
     public static String canonicalClientKind(String clientKind) {
-        if (clientKind == null) {
-            return null;
-        }
-        String upper = clientKind.trim().toUpperCase(Locale.ROOT);
-        return PROVIDER_BY_CLIENT_KIND.containsKey(upper) ? upper : null;
+        ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forClientKind(clientKind);
+        return descriptor == null ? null : descriptor.clientKind();
     }
 
     public static boolean isCreatableClientKind(String clientKind) {
-        String canonical = canonicalClientKind(clientKind);
-        return CLIENT_KIND_QODER_CLI.equals(canonical) || CLIENT_KIND_QODER_CN_CLI.equals(canonical);
+        ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forClientKind(clientKind);
+        return descriptor != null && descriptor.creatable();
+    }
+
+    /** Compatibility shim over the descriptor registry; see {@link #isQoderFamily(String)}. */
+    public static boolean isClaudeFamily(String provider) {
+        return PROVIDER_CLAUDE.equals(provider);
     }
 
     /**
@@ -170,24 +198,38 @@ public class ExecutorLaunchOptionsService {
      */
     public ExecutorLaunchOptionsVO launchOptions(long tenantId, String clientKind) {
         String canonical = requireCreatableClientKind(clientKind);
-        // requireCreatableClientKind already limits the provider to the Qoder family, so a catalog always applies.
-        String provider = resolveProvider(canonical);
-        ProviderModelCatalogVO catalog = liveCatalog(tenantId, provider);
-        List<SelectOptionVO> models = catalog == null ? fallbackModels() : toOptions(catalog.getModels());
+        // Every per-family choice below comes from the descriptor: CATALOG families read the live provider
+        // catalog (with the static fallback list while no snapshot exists), STATIC families offer their
+        // descriptor's static model table, and defaults/efforts/windows are the descriptor's own values.
+        ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forClientKind(canonical);
+        String provider = descriptor.provider();
+        boolean catalogBacked = descriptor.modelSource() == ExecutorProviderDescriptor.ModelSource.CATALOG;
+        ProviderModelCatalogVO catalog = catalogBacked ? liveCatalog(tenantId, provider) : null;
+        List<SelectOptionVO> models = catalogBacked
+                ? (catalog == null ? fallbackModels() : toOptions(catalog.getModels()))
+                : descriptor.staticModelOptions();
+        List<SelectOptionVO> reasoningEfforts = descriptor.reasoningEfforts().stream()
+                .map(value -> REASONING_EFFORTS.stream()
+                        .filter(option -> option.getValue().equals(value)).findFirst().orElseThrow())
+                .toList();
         ExecutorLaunchOptionsVO vo = new ExecutorLaunchOptionsVO();
         vo.setClientKind(canonical);
         vo.setProvider(provider);
         vo.setModels(models);
-        vo.setReasoningEfforts(REASONING_EFFORTS.stream().map(option -> SelectOptionVO.of(option.getValue(),
+        vo.setReasoningEfforts(reasoningEfforts.stream().map(option -> SelectOptionVO.of(option.getValue(),
                 SystemMessages.render("executor.option.reasoning." + option.getValue(), null, option.getLabel()))).toList());
-        vo.setContextWindows(CONTEXT_WINDOWS.stream().map(option -> SelectOptionVO.of(option.getValue(), option.getLabel())).toList());
+        vo.setContextWindows(descriptor.contextWindows().stream()
+                .map(value -> CONTEXT_WINDOWS.stream()
+                        .filter(option -> option.getValue().equals(value)).findFirst().orElseThrow())
+                .map(option -> SelectOptionVO.of(option.getValue(), option.getLabel())).toList());
         vo.setMemoryModes(MEMORY_MODES.stream().map(option -> new SelectOptionVO(option.getValue(),
                 SystemMessages.render("executor.option.memory." + option.getValue().replace('-', '_') + ".label", null, option.getLabel()),
                 SystemMessages.render("executor.option.memory." + option.getValue().replace('-', '_') + ".description", null, option.getDescription()))).toList());
-        vo.setDefaultModel(chooseModel(models, DEFAULT_MODEL));
-        vo.setDefaultCreateModel(chooseModel(models, AUTO_MODEL));
+        vo.setDefaultModel(catalogBacked ? chooseModel(models, descriptor.defaultModel()) : descriptor.defaultModel());
+        vo.setDefaultCreateModel(catalogBacked ? chooseModel(models, descriptor.defaultCreateModel())
+                : descriptor.defaultCreateModel());
         vo.setDefaultReasoningEffort(defaultReasoningEffort(vo.getDefaultModel()));
-        vo.setDefaultContextWindow(DEFAULT_CONTEXT_WINDOW);
+        vo.setDefaultContextWindow(descriptor.defaultContextWindow());
         vo.setDefaultMemoryMode(DEFAULT_MEMORY_MODE);
         vo.setModelCatalogLastSuccessfulAt(catalog == null ? null : catalog.getLastSuccessfulAt());
         return vo;
@@ -200,6 +242,7 @@ public class ExecutorLaunchOptionsService {
      */
     public ProviderModelCatalogVO liveCatalog(long tenantId, String provider) {
         if (!isQoderFamily(provider)) {
+            // Only catalog-feature descriptors (the Qoder family) have a live catalog at all.
             return null;
         }
         ProviderModelCatalogVO catalog = readCatalogQuietly(tenantId, provider);

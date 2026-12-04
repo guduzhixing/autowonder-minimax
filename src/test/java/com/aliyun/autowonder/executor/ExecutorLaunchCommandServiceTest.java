@@ -181,6 +181,26 @@ class ExecutorLaunchCommandServiceTest {
     }
 
     @Test
+    void codexCommandSendsModelAndReasoningEffortOnly() {
+        ExecutorLaunchCommandVO vo = build("awexec_plain", "CODEX_CLI", "platform", "MiniMax-M4",
+                "medium", "1000000", "posix", false, null);
+
+        assertEquals("codex", vo.getProvider());
+        assertEquals("npx -y @alicloud/autowonder@" + RUNTIME_VERSION + " connect"
+                + " --ws-url " + WS_URL
+                + " --token awexec_plain"
+                + " --executor-id 9"
+                + " --provider codex"
+                + " --memory-mode platform --max-tasks 5"
+                + " --model MiniMax-M4"
+                + " --reasoning-effort medium", vo.getCommand());
+        assertEquals("MiniMax-M4", vo.getModel());
+        assertEquals("medium", vo.getReasoningEffort());
+        // The Codex launch-arg policy never sends a context window or the token-aware flag.
+        assertNull(vo.getContextWindow());
+    }
+
+    @Test
     void unknownClientKindFallsBackToTheClaudeProviderLikeThePage() {
         ExecutorLaunchCommandVO vo = build("awexec_plain", "MYSTERY_CLI", "platform", null,
                 null, null, "posix", false, null);
