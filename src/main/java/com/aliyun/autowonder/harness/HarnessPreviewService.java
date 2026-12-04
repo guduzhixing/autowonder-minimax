@@ -22,8 +22,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * 模板初始化预检：校验模板、客户端与角色引用，按实时模型目录冻结执行器配置，
- * 然后写入 30 分钟有效的快照。目录缺失或模型族无法解析时不生成快照，也不猜测版本。
+ * 模板初始化预检：校验模板、客户端与角色引用，按模型目录冻结执行器配置，
+ * 然后写入 30 分钟有效的快照。Qoder 家族用实时模型目录；Claude 家族没有实时目录，
+ * 用与启动选项同一口径的静态 MiniMax 清单。目录缺失或模型族无法解析时不生成快照，也不猜测版本。
  */
 @Service
 public class HarnessPreviewService {
@@ -64,7 +65,8 @@ public class HarnessPreviewService {
         Map<String, String> variableValues = variableValues(template, args.get("variableValues"));
         Map<String, Object> overrides = overrides(args);
         String provider = ExecutorLaunchOptionsService.resolveProvider(clientKind);
-        ProviderModelCatalogVO liveCatalog = launchOptions.liveCatalog(workspaceId, provider);
+        ProviderModelCatalogVO effectiveCatalog = resolveCatalog(workspaceId, provider);
+        boolean staticCatalog = ExecutorLaunchOptionsService.isClaudeFamily(provider);
         List<Map<String, Object>> conflicts = new ArrayList<>();
         List<Map<String, Object>> executors = new ArrayList<>();
         HarnessTemplateCatalog.ExecutorDefaults defaults = catalog.manifest().executorDefaults();
@@ -79,7 +81,7 @@ public class HarnessPreviewService {
                 continue;
             }
             Map<String, Object> override = overrideFor(overrides, agent.roleCode());
-            if (liveCatalog == null) {
+            if (effectiveCatalog == null) {
                 conflicts.add(conflict("MODEL_CATALOG_UNAVAILABLE", agent.roleCode(), familyName,
                         "当前空间尚无实时模型目录"));
                 continue;
@@ -88,15 +90,25 @@ public class HarnessPreviewService {
             String source = "LIVE_CATALOG";
             if (override != null) {
                 String modelId = String.valueOf(override.get("model"));
-                selected = find(liveCatalog, modelId);
+                selected = find(effectiveCatalog, modelId);
                 source = "MODEL_OVERRIDE";
                 if (selected == null) {
                     conflicts.add(conflict("MODEL_OVERRIDE_UNAVAILABLE", agent.roleCode(), familyName,
-                            "覆盖模型 " + modelId + " 不在实时目录中"));
+                            "覆盖模型 " + modelId + (staticCatalog ? " 不在静态目录中" : " 不在实时目录中")));
+                    continue;
+                }
+            } else if (staticCatalog) {
+                // 静态清单不按模板模型族匹配（族规则面向 Qoder 目录的标签/ID 前缀）：
+                // 与启动选项一致，默认冻结 MiniMax-M4，用户覆盖仍走上面的清单内校验。
+                selected = find(effectiveCatalog, ExecutorLaunchOptionsService.MINIMAX_DEFAULT_MODEL);
+                source = "STATIC_CATALOG";
+                if (selected == null) {
+                    conflicts.add(conflict("MODEL_UNAVAILABLE", agent.roleCode(), familyName,
+                            "静态目录中没有默认模型 " + ExecutorLaunchOptionsService.MINIMAX_DEFAULT_MODEL));
                     continue;
                 }
             } else {
-                selected = newestMatch(liveCatalog, family);
+                selected = newestMatch(effectiveCatalog, family);
                 if (selected == null) {
                     conflicts.add(conflict("MODEL_UNAVAILABLE", agent.roleCode(), familyName,
                             "实时目录中没有 " + familyName + " 的可用版本"));
@@ -318,6 +330,22 @@ public class HarnessPreviewService {
             segments.add(current.toString());
         }
         return segments.toArray(new String[0]);
+    }
+
+    /**
+     * Claude 家族没有实时目录：用 ExecutorLaunchOptionsService 的静态 MiniMax 清单构造等价目录，
+     * 让预检与启动选项共用同一口径；其余 provider 仍走实时目录（缺失时返回 null，由调用方报冲突）。
+     */
+    private ProviderModelCatalogVO resolveCatalog(long workspaceId, String provider) {
+        if (!ExecutorLaunchOptionsService.isClaudeFamily(provider)) {
+            return launchOptions.liveCatalog(workspaceId, provider);
+        }
+        ProviderModelCatalogVO staticCatalog = new ProviderModelCatalogVO();
+        staticCatalog.setProvider(provider);
+        staticCatalog.setModels(ExecutorLaunchOptionsService.claudeModels().stream()
+                .map(option -> new ProviderModelCatalogItemVO(option.getValue(), option.getLabel()))
+                .toList());
+        return staticCatalog;
     }
 
     private ProviderModelCatalogItemVO find(ProviderModelCatalogVO liveCatalog, String modelId) {
