@@ -477,7 +477,7 @@ class ExecutorLaunchConfigServiceTest {
         when(executorDao.findById(9L)).thenReturn(executor(9L, null, null, 1));
 
         BizException ex = assertThrows(BizException.class, () -> service.updateConfig(9L, TENANT,
-                recoveryReq("CLAUDE_CODE", 1, "platform", "qmodel_38max", "medium", "260000"), USER));
+                recoveryReq("CODEX_CLI", 1, "platform", "qmodel_38max", "medium", "260000"), USER));
         assertEquals("17009", ex.getCode());
         verify(executorDao, never()).updateLaunchConfig(anyLong(), anyLong(), anyString(), anyInt(), anyLong());
         verify(executorDao, never()).updateLaunchConfigWithClientKind(anyLong(), anyLong(), anyString(), anyString(),
