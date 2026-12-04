@@ -27,6 +27,7 @@ public class ExecutorLaunchOptionsService {
 
     private static final Logger log = LoggerFactory.getLogger(ExecutorLaunchOptionsService.class);
 
+    public static final String CLIENT_KIND_CLAUDE_CODE = "CLAUDE_CODE";
     public static final String CLIENT_KIND_QODER_CLI = "QODER_CLI";
     public static final String CLIENT_KIND_QODER_CN_CLI = "QODER_CN_CLI";
     public static final String PROVIDER_QODER = "qoder";
@@ -46,13 +47,24 @@ public class ExecutorLaunchOptionsService {
      * in Redis, so this is only a hint: {@link #chooseModel} demotes it once the catalog stops offering it.
      */
     public static final String DEFAULT_MODEL = "qmodel_latest";
+    /**
+     * The Claude Code family runs on MiniMax models through the Anthropic-compatible endpoint, so its defaults
+     * are the MiniMax ids rather than Qoder catalog ids. MiniMax-M4 offers a 1M context window.
+     */
+    public static final String MINIMAX_DEFAULT_MODEL = "MiniMax-M4";
+    public static final String MINIMAX_FLASH_MODEL = "MiniMax-M3.1-Flash";
     public static final String DEFAULT_CONTEXT_WINDOW = "260000";
+    public static final String CLAUDE_DEFAULT_CONTEXT_WINDOW = "1000000";
     public static final String DEFAULT_REASONING_EFFORT = "medium";
     public static final String ULTIMATE_MODEL = "ultimate";
     public static final String ULTIMATE_REASONING_EFFORT = "high";
 
-    /** Client kinds an operator may create; the page hides every other kind from the create form. */
+    /**
+     * Client kinds an operator may create; the page hides every other kind from the create form.
+     * CLAUDE_CODE is listed first so a new executor defaults to the Claude Code harness backed by MiniMax.
+     */
     private static final List<SelectOptionVO> CREATABLE_CLIENT_KINDS = List.of(
+            new SelectOptionVO(CLIENT_KIND_CLAUDE_CODE, "Claude Code", "Claude Code 执行器（MiniMax 模型）"),
             new SelectOptionVO(CLIENT_KIND_QODER_CLI, "Qoder CLI", "国际版 Qoder CLI 执行器"),
             new SelectOptionVO(CLIENT_KIND_QODER_CN_CLI, "Qoder CLI CN", "国内版 Qoder CLI 执行器"));
 
@@ -62,7 +74,7 @@ public class ExecutorLaunchOptionsService {
         Map<String, String> providers = new LinkedHashMap<>();
         providers.put(CLIENT_KIND_QODER_CN_CLI, PROVIDER_QODER_CN);
         providers.put(CLIENT_KIND_QODER_CLI, PROVIDER_QODER);
-        providers.put("CLAUDE_CODE", PROVIDER_CLAUDE);
+        providers.put(CLIENT_KIND_CLAUDE_CODE, PROVIDER_CLAUDE);
         providers.put("CODEX_CLI", PROVIDER_CODEX);
         providers.put("CURSOR_CLI", PROVIDER_CURSOR);
         PROVIDER_BY_CLIENT_KIND = Map.copyOf(providers);
@@ -105,6 +117,22 @@ public class ExecutorLaunchOptionsService {
             SelectOptionVO.of("dfmodel", "DeepSeek-V4-Flash"),
             SelectOptionVO.of("mmodel", "MiniMax-M3"));
 
+    /**
+     * The models the Claude Code family offers. There is no live provider catalog for the claude provider:
+     * the executor machine resolves these ids against its MiniMax (Anthropic-compatible) endpoint, so the
+     * list is static and MiniMax-M4 is both the pre-filled and the create default.
+     */
+    private static final List<SelectOptionVO> CLAUDE_MODELS = List.of(
+            SelectOptionVO.of(MINIMAX_DEFAULT_MODEL, "MiniMax-M4"),
+            SelectOptionVO.of(MINIMAX_FLASH_MODEL, "MiniMax-M3.1-Flash"));
+
+    /**
+     * MiniMax-M4 cannot disable thinking (it rejects reasoning effort {@code none}), so the Claude family
+     * never offers that level; its default stays {@link #DEFAULT_REASONING_EFFORT} (medium).
+     */
+    private static final List<SelectOptionVO> REASONING_EFFORTS_WITHOUT_NONE = REASONING_EFFORTS.stream()
+            .filter(option -> !"none".equals(option.getValue())).toList();
+
     private final ProviderModelCatalogService modelCatalogService;
 
     public ExecutorLaunchOptionsService(ProviderModelCatalogService modelCatalogService) {
@@ -113,9 +141,24 @@ public class ExecutorLaunchOptionsService {
 
     public static List<SelectOptionVO> creatableClientKinds() {
         return CREATABLE_CLIENT_KINDS.stream().map(option -> new SelectOptionVO(option.getValue(),
-                option.getLabel(), SystemMessages.render(CLIENT_KIND_QODER_CLI.equals(option.getValue())
-                        ? "executor.option.client.qoder_cli.description" : "executor.option.client.qoder_cn_cli.description",
+                option.getLabel(), SystemMessages.render(clientKindDescriptionKey(option.getValue()),
                 null, option.getDescription()))).toList();
+    }
+
+    private static String clientKindDescriptionKey(String clientKind) {
+        if (CLIENT_KIND_CLAUDE_CODE.equals(clientKind)) {
+            return "executor.option.client.claude_code.description";
+        }
+        if (CLIENT_KIND_QODER_CN_CLI.equals(clientKind)) {
+            return "executor.option.client.qoder_cn_cli.description";
+        }
+        return "executor.option.client.qoder_cli.description";
+    }
+
+    /** The static MiniMax model list offered for the Claude Code family, as fresh copies. */
+    public static List<SelectOptionVO> claudeModels() {
+        return CLAUDE_MODELS.stream()
+                .map(option -> SelectOptionVO.of(option.getValue(), option.getLabel())).toList();
     }
 
     public static List<String> creatableClientKindValues() {
@@ -161,7 +204,12 @@ public class ExecutorLaunchOptionsService {
 
     public static boolean isCreatableClientKind(String clientKind) {
         String canonical = canonicalClientKind(clientKind);
-        return CLIENT_KIND_QODER_CLI.equals(canonical) || CLIENT_KIND_QODER_CN_CLI.equals(canonical);
+        return CLIENT_KIND_CLAUDE_CODE.equals(canonical) || CLIENT_KIND_QODER_CLI.equals(canonical)
+                || CLIENT_KIND_QODER_CN_CLI.equals(canonical);
+    }
+
+    public static boolean isClaudeFamily(String provider) {
+        return PROVIDER_CLAUDE.equals(provider);
     }
 
     /**
@@ -170,24 +218,32 @@ public class ExecutorLaunchOptionsService {
      */
     public ExecutorLaunchOptionsVO launchOptions(long tenantId, String clientKind) {
         String canonical = requireCreatableClientKind(clientKind);
-        // requireCreatableClientKind already limits the provider to the Qoder family, so a catalog always applies.
         String provider = resolveProvider(canonical);
-        ProviderModelCatalogVO catalog = liveCatalog(tenantId, provider);
-        List<SelectOptionVO> models = catalog == null ? fallbackModels() : toOptions(catalog.getModels());
+        // Only the Qoder family reads a live provider catalog. The Claude family has no catalog: it offers
+        // the static MiniMax model list, never offers reasoning effort "none" (MiniMax-M4 cannot disable
+        // thinking) and defaults to the 1M context window MiniMax-M4 provides. requireCreatableClientKind
+        // above limits providers to qoder/qodercn/claude, so every non-Qoder provider here is the Claude family.
+        boolean qoderFamily = isQoderFamily(provider);
+        boolean claudeFamily = isClaudeFamily(provider);
+        ProviderModelCatalogVO catalog = qoderFamily ? liveCatalog(tenantId, provider) : null;
+        List<SelectOptionVO> models = qoderFamily
+                ? (catalog == null ? fallbackModels() : toOptions(catalog.getModels()))
+                : claudeModels();
+        List<SelectOptionVO> reasoningEfforts = claudeFamily ? REASONING_EFFORTS_WITHOUT_NONE : REASONING_EFFORTS;
         ExecutorLaunchOptionsVO vo = new ExecutorLaunchOptionsVO();
         vo.setClientKind(canonical);
         vo.setProvider(provider);
         vo.setModels(models);
-        vo.setReasoningEfforts(REASONING_EFFORTS.stream().map(option -> SelectOptionVO.of(option.getValue(),
+        vo.setReasoningEfforts(reasoningEfforts.stream().map(option -> SelectOptionVO.of(option.getValue(),
                 SystemMessages.render("executor.option.reasoning." + option.getValue(), null, option.getLabel()))).toList());
         vo.setContextWindows(CONTEXT_WINDOWS.stream().map(option -> SelectOptionVO.of(option.getValue(), option.getLabel())).toList());
         vo.setMemoryModes(MEMORY_MODES.stream().map(option -> new SelectOptionVO(option.getValue(),
                 SystemMessages.render("executor.option.memory." + option.getValue().replace('-', '_') + ".label", null, option.getLabel()),
                 SystemMessages.render("executor.option.memory." + option.getValue().replace('-', '_') + ".description", null, option.getDescription()))).toList());
-        vo.setDefaultModel(chooseModel(models, DEFAULT_MODEL));
-        vo.setDefaultCreateModel(chooseModel(models, AUTO_MODEL));
+        vo.setDefaultModel(qoderFamily ? chooseModel(models, DEFAULT_MODEL) : MINIMAX_DEFAULT_MODEL);
+        vo.setDefaultCreateModel(qoderFamily ? chooseModel(models, AUTO_MODEL) : MINIMAX_DEFAULT_MODEL);
         vo.setDefaultReasoningEffort(defaultReasoningEffort(vo.getDefaultModel()));
-        vo.setDefaultContextWindow(DEFAULT_CONTEXT_WINDOW);
+        vo.setDefaultContextWindow(claudeFamily ? CLAUDE_DEFAULT_CONTEXT_WINDOW : DEFAULT_CONTEXT_WINDOW);
         vo.setDefaultMemoryMode(DEFAULT_MEMORY_MODE);
         vo.setModelCatalogLastSuccessfulAt(catalog == null ? null : catalog.getLastSuccessfulAt());
         return vo;

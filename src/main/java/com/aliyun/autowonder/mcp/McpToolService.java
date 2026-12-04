@@ -1797,9 +1797,9 @@ public class McpToolService {
                         schema(required("id"),
                                 prop("id", "integer", "Required. Executor id."))),
                 tool(LIST_EXECUTOR_CLIENT_KINDS, "List the executor client kinds an operator may create. "
-                        + "Only the Qoder CLI family is offered, exactly like the executor page's create dialog; "
-                        + "legacy kinds such as CLAUDE_CODE still appear in autowonder.list_executors "
-                        + "but cannot be created.",
+                        + "CLAUDE_CODE (the default) and the Qoder CLI family are offered, exactly like the executor "
+                        + "page's create dialog; legacy kinds such as CODEX_CLI still appear in "
+                        + "autowonder.list_executors but cannot be created.",
                         schema()),
                 tool(GET_EXECUTOR_LAUNCH_OPTIONS, "Get every selectable launch value the executor page offers for one "
                         + "client kind: models (from the live provider catalog, or the built-in list while no snapshot "
@@ -1807,12 +1807,13 @@ public class McpToolService {
                         + "pre-fills. Values are assembled server-side, so never hardcode them.",
                         schema(required("clientKind"),
                                 enumProp("clientKind", ExecutorLaunchOptionsService.creatableClientKindValues(),
-                                        "Required. Executor client kind; only the Qoder CLI family is supported."))),
+                                        "Required. Executor client kind; CLAUDE_CODE, QODER_CLI and QODER_CN_CLI are supported."))),
                 tool(CREATE_EXECUTOR, "Create an executor for a digital worker and persist its launch config. "
                         + "Administrators also receive the one-time plaintext token; other callers get token=null and "
                         + "ask an administrator to fetch it with autowonder.get_executor_token. Validation and "
                         + "defaults match the executor page's create "
-                        + "dialog: agentId and name are required, clientKind is limited to the Qoder CLI family, and "
+                        + "dialog: agentId and name are required, clientKind is limited to CLAUDE_CODE, QODER_CLI "
+                        + "and QODER_CN_CLI, and "
                         + "memoryMode, model, reasoningEffort and contextWindow are saved on the new row in the same "
                         + "transaction. An omitted value takes the same default that dialog pre-fills; an id you pass "
                         + "explicitly that the provider catalog no longer offers is rejected rather than silently "
@@ -1822,7 +1823,7 @@ public class McpToolService {
                                 prop("agentId", "integer", "Required. Owning digital worker id."),
                                 prop("name", "string", "Required. Executor name, e.g. dev-machine-01."),
                                 enumProp("clientKind", ExecutorLaunchOptionsService.creatableClientKindValues(),
-                                        "Required. Executor client kind; only the Qoder CLI family can be created."),
+                                        "Required. Executor client kind; CLAUDE_CODE, QODER_CLI and QODER_CN_CLI can be created."),
                                 prop("maxConcurrentDispatches", "integer", "Optional. Integer from 1 to 10. Defaults to 5 on create; omitted updates preserve the current value. Use the new launch command to apply."),
                                 enumProp("memoryMode", ExecutorLaunchOptionsService.memoryModeValues(),
                                         "Optional. Memory mode to persist; defaults to platform, the value the page "
@@ -1861,7 +1862,8 @@ public class McpToolService {
                         + "explicitly instead of being substituted, and the response returns what the database now "
                         + "holds. Changing the config never restarts a running executor. Legacy executors created "
                         + "before client kinds were enforced have a missing kind: for those pass clientKind "
-                        + "(QODER_CLI or QODER_CN_CLI) so the kind and the config are persisted together; executors "
+                        + "(CLAUDE_CODE, QODER_CLI or QODER_CN_CLI) so the kind and the config are persisted together; "
+                        + "executors "
                         + "that already have a kind refuse a different one.",
                         schema(required("id", "version"),
                                 prop("id", "integer", "Required. Executor id."),
@@ -1871,7 +1873,8 @@ public class McpToolService {
                                         + "autowonder.get_executor_launch_config; a stale version is a conflict."),
                                 prop("runtimeVersion", "string", "Optional. Pin a stable release version; pass an empty string to clear the pin and follow platform automatic upgrades. Omitted preserves the current version policy."),
                                 enumProp("clientKind", ExecutorLaunchOptionsService.creatableClientKindValues(),
-                                        "Optional. QODER_CLI or QODER_CN_CLI, only for an executor whose client kind "
+                                        "Optional. CLAUDE_CODE, QODER_CLI or QODER_CN_CLI, only for an executor whose "
+                                        + "client kind "
                                         + "is missing (legacy rows created before client kinds were enforced); it is "
                                         + "persisted with the config in the same write. Required for such executors "
                                         + "and refused when it differs from the kind an executor already has."),
@@ -1997,7 +2000,7 @@ public class McpToolService {
                                 prop("version", "string", "Optional. Expected template version."),
                                 prop("sha256", "string", "Optional. Expected template digest."),
                                 enumProp("clientKind", ExecutorLaunchOptionsService.creatableClientKindValues(),
-                                        "Required. QODER_CLI or QODER_CN_CLI; ask the customer, never infer it."),
+                                        "Required. CLAUDE_CODE, QODER_CLI or QODER_CN_CLI; ask the customer, never infer it."),
                                 objectProp("variableValues", Map.of("type", "object", "additionalProperties",
                                                 Map.of("type", "string")),
                                         "Required. Complete mapping of declared full variable tokens to final values. "
@@ -5617,7 +5620,7 @@ public class McpToolService {
                 prop("agentId", "integer", "Owning digital worker id."),
                 nullableProp("agentName", "string", "Owning digital worker name."),
                 prop("name", "string", "Executor name."),
-                nullableProp("clientKind", "string", "Client kind, for example QODER_CLI or QODER_CN_CLI; "
+                nullableProp("clientKind", "string", "Client kind, for example CLAUDE_CODE, QODER_CLI or QODER_CN_CLI; "
                         + "null for legacy executors created before the kind became mandatory."),
                 prop("status", "string", "Live status driven by heartbeats: ONLINE, BUSY or OFFLINE."),
                 nullableProp("lastConnectIp", "string", "IP of the most recent WebSocket connection."),
@@ -5913,7 +5916,7 @@ public class McpToolService {
                 nullableProp("agentName", "string", "Owning digital worker name."),
                 prop("name", "string", "Executor name."),
                 prop("status", "string", "Live status derived from heartbeats: ONLINE or OFFLINE."),
-                nullableProp("clientKind", "string", "Client kind, for example QODER_CLI."),
+                nullableProp("clientKind", "string", "Client kind, for example CLAUDE_CODE or QODER_CLI."),
                 timestampProp("lastHeartbeat", "Most recent heartbeat time."));
     }
 
