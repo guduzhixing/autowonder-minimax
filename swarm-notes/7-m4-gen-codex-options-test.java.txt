@@ -1,0 +1,18 @@
+@Test
+void launchOptionsForCodexUseStaticMiniMaxModelsWithoutCatalog() {
+    ExecutorLaunchOptionsVO options = service.launchOptions("CODEX_CLI");
+
+    assertEquals("codex", options.provider());
+    assertEquals(
+            List.of("MiniMax-M4", "MiniMax-M3.1-Flash"),
+            options.models().stream().map(ModelOptionVO::value).toList()
+    );
+    assertTrue(options.models().get(0).label().contains("default"));
+    assertEquals("MiniMax-M4", options.defaultModel());
+    assertEquals(List.of("low", "medium", "high", "xhigh", "max"), options.reasoningEfforts());
+    assertEquals("medium", options.defaultReasoningEffort());
+    assertEquals(List.of(1_000_000), options.contextWindows());
+    assertEquals(1_000_000, options.defaultContextWindow());
+
+    verify(catalogService, never()).getSnapshot(anyString());
+}

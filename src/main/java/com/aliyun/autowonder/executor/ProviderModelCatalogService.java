@@ -48,8 +48,11 @@ public class ProviderModelCatalogService implements DisposableBean {
     private static final Logger log = LoggerFactory.getLogger(ProviderModelCatalogService.class);
     private static final ObjectMapper JSON_MAPPER = new ObjectMapper()
             .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
-    private static final String QODER = "qoder";
-    private static final String QODER_CN = "qodercn";
+    /**
+     * 家族专属逻辑：{@code QODER_MODEL_CATALOG_V1} 是 Qoder 家族专属的目录协议（帧类型、票据与快照格式都由
+     * Qoder CLI 的 ACP 通道定义），无法用描述符字段表达；描述符只负责开关——只有 catalogFeature=true 的
+     * 描述符（qoder/qodercn）才进入本服务的 provider 集合，其余家族一律不走目录协议。
+     */
     private static final String CATALOG_FEATURE = "QODER_MODEL_CATALOG_V1";
     /**
      * Versioned key root. Legacy unscoped keys stay untouched and are never read: they cannot prove which workspace
@@ -466,27 +469,18 @@ public class ProviderModelCatalogService implements DisposableBean {
     }
 
     public static String providerForClientKind(String clientKind) {
-        if ("QODER_CLI".equals(clientKind)) {
-            return QODER;
-        }
-        if ("QODER_CN_CLI".equals(clientKind)) {
-            return QODER_CN;
-        }
-        return null;
+        ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forClientKind(clientKind);
+        return descriptor != null && descriptor.catalogFeature() ? descriptor.provider() : null;
     }
 
     private static String clientKindForProvider(String provider) {
-        if (QODER.equals(provider)) {
-            return "QODER_CLI";
-        }
-        if (QODER_CN.equals(provider)) {
-            return "QODER_CN_CLI";
-        }
-        return null;
+        ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forProvider(provider);
+        return descriptor != null && descriptor.catalogFeature() ? descriptor.clientKind() : null;
     }
 
     private static boolean isSupportedProvider(String provider) {
-        return QODER.equals(provider) || QODER_CN.equals(provider);
+        ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forProvider(provider);
+        return descriptor != null && descriptor.catalogFeature();
     }
 
     private static String trim(String value) {

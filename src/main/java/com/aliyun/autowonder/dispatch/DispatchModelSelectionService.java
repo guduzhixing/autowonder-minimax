@@ -39,7 +39,12 @@ public class DispatchModelSelectionService {
                     isInteraction(dispatch));
             if (decision.getModel() != null) {
                 String provider = ExecutorLaunchOptionsService.resolveProvider(executor.getClientKind());
-                if (ExecutorLaunchOptionsService.isQoderFamily(provider)
+                // Only CATALOG families get their frozen model re-validated against the platform catalog:
+                // STATIC/FREEFORM ids are resolved by the provider at launch, and the catalog read would
+                // return nothing for them, which would wrongly mark every such model unavailable.
+                ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forProvider(provider);
+                if (descriptor != null
+                        && descriptor.modelSource() == ExecutorProviderDescriptor.ModelSource.CATALOG
                         && options.models(dispatch.getTenantId(), provider).stream()
                                 .noneMatch(m -> decision.getModel().equals(m.getValue()))) {
                     decision.setModel(null); decision.setThreshold(null); decision.setReasonCode("MODEL_UNAVAILABLE");

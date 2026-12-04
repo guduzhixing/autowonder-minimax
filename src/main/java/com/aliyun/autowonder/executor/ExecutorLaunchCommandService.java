@@ -162,7 +162,12 @@ public class ExecutorLaunchCommandService {
                 ? config.runtimeVersion : brandingService.recommendedRuntimeVersion();
         String wsUrl = buildWsUrl(publicBaseUrl);
         String provider = ExecutorLaunchOptionsService.resolveProvider(clientKind);
-        boolean qoderFamily = ExecutorLaunchOptionsService.isQoderFamily(provider);
+        // Which model arguments the command carries is the descriptor's launch-arg policy: the Qoder family
+        // sends model, reasoning effort, context window and the token-aware flag; Codex sends model and
+        // reasoning effort only; families with an empty policy resolve their model on the executor machine.
+        ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forProvider(provider);
+        ExecutorProviderDescriptor.LaunchArgPolicy policy = descriptor == null
+                ? ExecutorProviderDescriptor.LaunchArgPolicy.NONE : descriptor.launchArgPolicy();
 
         List<String> argv = new ArrayList<>(List.of(
                 "npx", "-y", RuntimeNpmPackage.spec(runtimeVersion), "connect",
@@ -172,12 +177,16 @@ public class ExecutorLaunchCommandService {
                 "--provider", provider,
                 "--memory-mode", memoryMode,
                 "--max-tasks", String.valueOf(maxConcurrentDispatches)));
-        if (qoderFamily && model != null) {
-            argv.addAll(List.of("--model", model,
-                    "--reasoning-effort", reasoningEffort,
-                    "--context-window", contextWindow));
+        if (policy.model() && model != null) {
+            argv.addAll(List.of("--model", model));
+            if (policy.reasoningEffort()) {
+                argv.addAll(List.of("--reasoning-effort", reasoningEffort));
+            }
+            if (policy.contextWindow()) {
+                argv.addAll(List.of("--context-window", contextWindow));
+            }
         }
-        if (qoderFamily) {
+        if (policy.tokenAware()) {
             argv.add("--token-aware-enable");
         }
         if (config.workspaceRoot != null) argv.addAll(List.of("--workspace-root", config.workspaceRoot));
@@ -204,9 +213,9 @@ public class ExecutorLaunchCommandService {
         vo.setProvider(provider);
         vo.setMemoryMode(memoryMode);
         vo.setMaxConcurrentDispatches(maxConcurrentDispatches);
-        vo.setModel(qoderFamily ? model : null);
-        vo.setReasoningEffort(qoderFamily ? reasoningEffort : null);
-        vo.setContextWindow(qoderFamily ? contextWindow : null);
+        vo.setModel(policy.model() ? model : null);
+        vo.setReasoningEffort(policy.reasoningEffort() ? reasoningEffort : null);
+        vo.setContextWindow(policy.contextWindow() ? contextWindow : null);
         vo.setWsUrl(wsUrl);
         vo.setRuntimeVersion(runtimeVersion);
         vo.setWorkspaceRoot(config.workspaceRoot);
