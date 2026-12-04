@@ -155,7 +155,7 @@ describe('ExecutorListPage', () => {
     expect(within(dialog).queryByRole('button', { name: 'Increase Value' })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Decrease Value' })).not.toBeInTheDocument();
     expect(within(dialog).getByText('Platform memory (recommended)')).toBeInTheDocument();
-    expect(within(dialog).getByText('Auto (default)')).toBeInTheDocument();
+    expect(within(dialog).getByText('MiniMax-M4')).toBeInTheDocument();
     expect(within(dialog).getByText('Medium')).toBeInTheDocument();
     expect(page.getByRole('button', { name: 'Create executor' })).toBeInTheDocument();
     const concurrent = within(dialog).getByLabelText('Maximum concurrent tasks');
@@ -710,11 +710,11 @@ describe('ExecutorListPage', () => {
     expect(screen.getAllByText('选择 Agent').length).toBeGreaterThanOrEqual(1);
     expect(screen.getByText('Qoder CLI')).toBeInTheDocument();
     expect(screen.getByText('Qoder CLI CN')).toBeInTheDocument();
-    expect(screen.queryByText('Claude Code')).not.toBeInTheDocument();
+    expect(screen.getByText('Claude Code')).toBeInTheDocument();
     expect(screen.queryByText('Codex CLI')).not.toBeInTheDocument();
     expect(screen.queryByText('Cursor CLI')).not.toBeInTheDocument();
     expect(screen.getByText('记忆模式')).toBeInTheDocument();
-    expect(screen.getByText('Qoder 模型')).toBeInTheDocument();
+    expect(screen.getByText('Claude 模型')).toBeInTheDocument();
     expect(screen.getByText('推理强度')).toBeInTheDocument();
     expect(screen.getByText('上下文窗口')).toBeInTheDocument();
   });
@@ -829,7 +829,7 @@ describe('ExecutorListPage', () => {
 
     await screen.findByText('执行器创建成功');
     expect(createdPathname).toBe('/api/agents/40170/executors');
-    expect(createBody).toMatchObject({ name: 'runner-01', clientKind: 'QODER_CLI' });
+    expect(createBody).toMatchObject({ name: 'runner-01', clientKind: 'CLAUDE_CODE' });
   });
 
   it('shows creation success without driving read/write members into credential flows', async () => {
@@ -912,6 +912,8 @@ describe('ExecutorListPage', () => {
     expect(catalogRequests).toEqual([]);
     await user.click(await screen.findByRole('button', { name: /新建执行器/ }));
     const dialog = screen.getByRole('dialog', { name: '新建执行器' });
+    // 默认类型已改为 Claude Code（无目录请求），显式切到 Qoder 后才拉 qoder 目录
+    await user.click(within(dialog).getByText('Qoder CLI'));
     expect(await within(dialog).findByText('Qoder dynamic model')).toBeInTheDocument();
     expect(catalogRequests).toEqual(['qoder']);
 
@@ -947,6 +949,8 @@ describe('ExecutorListPage', () => {
     try {
       await user.click(await within(container).findByRole('button', { name: /新建执行器/ }));
       dialog = await findModalByTitle('新建执行器');
+      // 默认类型为 Claude Code，显式切到 Qoder 后才触发目录请求
+      await user.click(within(dialog).getByText('Qoder CLI'));
       await waitFor(() => expect(catalogRequestStarted).toHaveBeenCalledTimes(1));
     } finally {
       await act(async () => { resolveCatalogResponse(); });
@@ -1095,11 +1099,11 @@ describe('ExecutorListPage', () => {
     expect(isClientKindMissing('CLAUDE_CODE')).toBe(false);
   });
 
-  it('restricts creatable client kinds to the two Qoder CLIs', () => {
-    expect(CREATABLE_CLIENT_KINDS.map((kind) => kind.value)).toEqual(['QODER_CN_CLI', 'QODER_CLI']);
+  it('restricts creatable client kinds to Claude Code first, then the two Qoder CLIs', () => {
+    expect(CREATABLE_CLIENT_KINDS.map((kind) => kind.value)).toEqual(['CLAUDE_CODE', 'QODER_CN_CLI', 'QODER_CLI']);
   });
 
-  it('offers only Qoder kinds in the create modal while the list keeps rendering legacy kinds', async () => {
+  it('offers Claude Code and Qoder kinds in the create modal while the list keeps rendering legacy kinds', async () => {
     const user = userEvent.setup();
     server.use(
       http.get('/api/agents', () => HttpResponse.json({
@@ -1121,7 +1125,7 @@ describe('ExecutorListPage', () => {
     const createDialog = screen.getByRole('dialog', { name: '新建执行器' });
     expect(within(createDialog).getByText('Qoder CLI')).toBeInTheDocument();
     expect(within(createDialog).getByText('Qoder CLI CN')).toBeInTheDocument();
-    expect(within(createDialog).queryByText('Claude Code')).not.toBeInTheDocument();
+    expect(within(createDialog).getByText('Claude Code')).toBeInTheDocument();
     expect(within(createDialog).queryByText('Codex CLI')).not.toBeInTheDocument();
     expect(within(createDialog).queryByText('Cursor CLI')).not.toBeInTheDocument();
   });
@@ -2061,7 +2065,8 @@ describe('ExecutorListPage', () => {
     // 会出现同样文本，故必须限定到下拉选项节点，否则连续创建第二个执行器时会多元素匹配。
     await user.click(await screen.findByText('Alpha（未编队）', { selector: '.ant-select-item-option-content' }));
     await user.click(formItemSelect(dialog, '上下文窗口'));
-    await user.click(await screen.findByText(options.contextWindowLabel));
+    // 限定到下拉选项节点：当前已选值（如 1M）会同时出现在选择框文本里，全局按文本找会多元素匹配
+    await user.click(await screen.findByText(options.contextWindowLabel, { selector: '.ant-select-item-option-content' }));
     await user.type(within(dialog).getByRole('textbox', { name: '执行器名称' }), options.name);
     await user.click(within(dialog).getByRole('button', { name: 'OK' }));
     return findModalByTitle('执行器创建成功');
@@ -2096,7 +2101,7 @@ describe('ExecutorListPage', () => {
     serveCreateFlow([{ name: 'dev-machine-01', clientKind: 'QODER_CLI' }], createBodies);
     renderPage();
 
-    const issuedDialog = await submitCreateForm(user, { name: 'dev-machine-01', contextWindowLabel: label });
+    const issuedDialog = await submitCreateForm(user, { name: 'dev-machine-01', contextWindowLabel: label, clientKindLabel: 'Qoder CLI' });
     expect(previewedCommand(issuedDialog)).toContain(`--context-window ${value}`);
     await closeIssuedDialogWithoutCopying(user, issuedDialog);
 
@@ -2120,7 +2125,7 @@ describe('ExecutorListPage', () => {
     serveCreateFlow([{ name: 'dev-machine-01', clientKind: 'QODER_CLI' }]);
     const firstRender = renderPage();
 
-    const issuedDialog = await submitCreateForm(user, { name: 'dev-machine-01', contextWindowLabel: '1M' });
+    const issuedDialog = await submitCreateForm(user, { name: 'dev-machine-01', contextWindowLabel: '1M', clientKindLabel: 'Qoder CLI' });
     await closeIssuedDialogWithoutCopying(user, issuedDialog);
     firstRender.unmount();
 
@@ -2141,9 +2146,9 @@ describe('ExecutorListPage', () => {
     ], createBodies);
     renderPage();
 
-    const firstIssued = await submitCreateForm(user, { name: 'runner-a', contextWindowLabel: '1M' });
+    const firstIssued = await submitCreateForm(user, { name: 'runner-a', contextWindowLabel: '1M', clientKindLabel: 'Qoder CLI' });
     await closeIssuedDialogWithoutCopying(user, firstIssued);
-    const secondIssued = await submitCreateForm(user, { name: 'runner-b', contextWindowLabel: '400K' });
+    const secondIssued = await submitCreateForm(user, { name: 'runner-b', contextWindowLabel: '400K', clientKindLabel: 'Qoder CLI' });
     expect(within(secondIssued).getByText('runner-b')).toBeInTheDocument();
     expect(previewedCommand(secondIssued)).toContain('--context-window 400000');
     await closeIssuedDialogWithoutCopying(user, secondIssued);

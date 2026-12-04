@@ -68,6 +68,59 @@ export function qoderOptionsForModel(model: string): QoderModelOptions {
   };
 }
 
+// ─── Claude Code family (MiniMax models) ─────────────────────────────────
+// The Claude Code executor runs on MiniMax models through the Anthropic-compatible
+// endpoint. There is no live provider catalog for it: the server (#2) returns this
+// same static list from launchOptions, so the create form mirrors it locally.
+// MiniMax-M4 cannot disable thinking, so the reasoning list never offers `none`.
+
+// Model ids are proper nouns shown verbatim in every locale, so the label is
+// derived from the id instead of repeating it as a UI string literal.
+const CLAUDE_MODEL_IDS = ['MiniMax-M4', 'MiniMax-M3.1-Flash'];
+
+const CLAUDE_MODELS: QoderSelectOption[] = CLAUDE_MODEL_IDS.map((id) => ({ value: id, label: id }));
+
+export const CLAUDE_DEFAULT_MODEL = 'MiniMax-M4';
+
+export function isClaudeModel(model?: string | null): boolean {
+  return !!model && CLAUDE_MODEL_IDS.includes(model);
+}
+
+export function resolveClaudeModelOptions(): QoderSelectOption[] {
+  return CLAUDE_MODELS;
+}
+
+export function chooseClaudeModel(options: QoderSelectOption[], saved?: string): string {
+  if (saved && options.some((option) => option.value === saved)) return saved;
+  return options.find((option) => option.value === CLAUDE_DEFAULT_MODEL)?.value ?? options[0]?.value ?? '';
+}
+
+export function claudeOptionsForModel(_model: string): QoderModelOptions {
+  return {
+    contextWindows: CONTEXT_WINDOWS,
+    reasoningEfforts: [
+      { value: 'max', label: i18n.t('executor:reasonMax') },
+      { value: 'xhigh', label: i18n.t('executor:reasonExtraHigh') },
+      { value: 'high', label: i18n.t('executor:reasonHigh') },
+      { value: 'medium', label: i18n.t('executor:reasonMedium') },
+      { value: 'low', label: i18n.t('executor:reasonLow') },
+    ],
+    defaultContextWindow: '1000000',
+    defaultReasoningEffort: 'medium',
+  };
+}
+
+export function resolveClaudeLaunchOptions(model: string, current: Partial<QoderLaunchOptions>): QoderLaunchOptions {
+  const options = claudeOptionsForModel(model);
+  return {
+    model,
+    reasoningEffort: options.reasoningEfforts.some(({ value }) => value === current.reasoningEffort)
+      ? current.reasoningEffort! : options.defaultReasoningEffort,
+    contextWindow: options.contextWindows.some(({ value }) => value === current.contextWindow)
+      ? current.contextWindow! : options.defaultContextWindow,
+  };
+}
+
 export type QoderLaunchOptions = {
   model: string;
   contextWindow: string;

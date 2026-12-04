@@ -33,9 +33,14 @@ import type { DebugShell, StartupOs } from './api';
 import { ApiError } from '@/shared/types/common';
 import type { ColumnsType } from 'antd/es/table';
 import {
+  chooseClaudeModel,
   chooseQoderModel,
+  claudeOptionsForModel,
+  isClaudeModel,
   qoderOptionsForModel,
   qoderProviderForClientKind,
+  resolveClaudeLaunchOptions,
+  resolveClaudeModelOptions,
   resolveQoderModelOptions,
   resolveQoderLaunchOptions,
 } from './qoderOptions';
@@ -61,13 +66,21 @@ export function isQoderClientKind(kind?: string | null): boolean {
   return kind === 'QODER_CLI' || kind === 'QODER_CN_CLI';
 }
 
+export function isClaudeClientKind(kind?: string | null): boolean {
+  return kind === 'CLAUDE_CODE';
+}
+
 // 0.8 及更早版本创建的执行器 client_kind 可为 NULL/空白（历史数据），这类执行器需要先补齐类型
 export function isClientKindMissing(kind?: string | null): boolean {
   return !kind || !kind.trim();
 }
 
-// 新建执行器仅开放 Qoder 系执行器，其余类型在列表中仍正常展示
-export const CREATABLE_CLIENT_KINDS = CLIENT_KINDS.filter((k) => isQoderClientKind(k.value));
+// 新建执行器开放 Claude Code（默认，MiniMax 模型）与 Qoder 系执行器，其余类型在列表中仍正常展示；
+// 顺序与服务端一致：Claude Code 第一，Qoder 两项保持原相对顺序。
+export const CREATABLE_CLIENT_KINDS = [
+  ...CLIENT_KINDS.filter((k) => isClaudeClientKind(k.value)),
+  ...CLIENT_KINDS.filter((k) => isQoderClientKind(k.value)),
+];
 
 const EXECUTORS_VIEW_STORAGE_KEY = 'autowonder.executors.view';
 const EXECUTORS_VIEW_OPTIONS = ['agent', 'squad'] as const;
@@ -438,6 +451,39 @@ export function ExecutorListPage() {
     enabled: createQoderProvider === 'qodercn' || startupQoderProvider === 'qodercn',
     retry: false,
   });
+  const createIsClaude = isClaudeClientKind(clientKind);
+  // Claude 模型是静态表（无目录请求），resolveClaudeModelOptions 返回模块级常量，引用稳定。
+  const createClaudeModelOptions = resolveClaudeModelOptions();
+
+  // 切换到 Claude Code 时把模型三项整组重置为 MiniMax 口径，防止 Qoder 的 auto/none/260000 残留串味；
+  // 与 Qoder 目录 effect 互斥（provider 非 qoder 时该 effect 直接 return），不会被异步目录覆盖。
+  useEffect(() => {
+    if (!createModalOpen || !createIsClaude) return;
+    const currentModel = form.getFieldValue('model');
+    // 当前模型不属于 Claude 家族（刚从 Qoder 切过来）时整组回到家族默认值；
+    // 已是 MiniMax 模型时只修复不合法的推理/上下文，保留用户已选的有效值。
+    const resolved = createClaudeModelOptions.some((option) => option.value === currentModel)
+      ? resolveClaudeLaunchOptions(currentModel, form.getFieldsValue())
+      : resolveClaudeLaunchOptions(
+        chooseClaudeModel(createClaudeModelOptions, undefined),
+        {},
+      );
+    const current = form.getFieldsValue();
+    if (resolved.model === current.model
+      && resolved.reasoningEffort === current.reasoningEffort
+      && resolved.contextWindow === current.contextWindow) return;
+    form.setFieldsValue(resolved);
+  }, [createModalOpen, createIsClaude, createClaudeModelOptions, form]);
+
+  // 反向切换同理：从 Claude 切回 Qoder 时，若当前模型还是 MiniMax 残留，整组回到 Qoder 家族
+  // 默认值（auto/medium/260000），随后既有目录 effect 再按目录细化模型；目录轮换导致的失效
+  // 模型不是 MiniMax id，不触发本重置，保留原有「保留合法已选值」的行为。
+  useEffect(() => {
+    if (!createModalOpen || !isQoderClientKind(clientKind)) return;
+    if (!isClaudeModel(form.getFieldValue('model'))) return;
+    form.setFieldsValue(resolveQoderLaunchOptions('auto', {}));
+  }, [createModalOpen, clientKind, form]);
+
   const qoderCatalogModels = qoderCatalogQuery.isError ? undefined : qoderCatalogQuery.data?.models;
   const qoderCnCatalogModels = qoderCnCatalogQuery.isError ? undefined : qoderCnCatalogQuery.data?.models;
   const createQoderModelOptions = useMemo(() => resolveQoderModelOptions(
@@ -730,6 +776,7 @@ export function ExecutorListPage() {
 
   const startupQoderOptions = qoderOptionsForModel(startupQoderModel);
   const qoderModelOptions = qoderOptionsForModel(qoderModel);
+  const claudeModelOptions = claudeOptionsForModel(qoderModel);
 
   let startupPreview = '';
   if (startupTarget) {
@@ -1215,12 +1262,12 @@ export function ExecutorListPage() {
             <Button type="primary" icon={<AwStrokeIcon name="plus" />} onClick={() => {
               runAccessCommand('READ_WRITE', t('create'), () => {
                 form.resetFields();
-                const defaults = qoderOptionsForModel('auto');
+                const defaults = claudeOptionsForModel('MiniMax-M4');
                 form.setFieldsValue({
                   agentId: selectedAgentId,
-                  clientKind: 'QODER_CLI',
+                  clientKind: 'CLAUDE_CODE',
                   memoryMode: 'platform',
-                  model: 'auto',
+                  model: 'MiniMax-M4',
                   reasoningEffort: defaults.defaultReasoningEffort,
                   contextWindow: defaults.defaultContextWindow,
                 });
@@ -1333,9 +1380,9 @@ export function ExecutorListPage() {
         onOk={handleCreate} onCancel={() => setCreateModalOpen(false)}
         confirmLoading={createMut.isPending}>
         <Form form={form} layout="vertical" className="executor-form" initialValues={{
-          clientKind: 'QODER_CLI', memoryMode: 'platform', maxConcurrentDispatches: 5, model: 'auto',
-          reasoningEffort: qoderOptionsForModel('auto').defaultReasoningEffort,
-          contextWindow: qoderOptionsForModel('auto').defaultContextWindow,
+          clientKind: 'CLAUDE_CODE', memoryMode: 'platform', maxConcurrentDispatches: 5, model: 'MiniMax-M4',
+          reasoningEffort: claudeOptionsForModel('MiniMax-M4').defaultReasoningEffort,
+          contextWindow: claudeOptionsForModel('MiniMax-M4').defaultContextWindow,
         }}>
           <div className="executor-form-row">
             <Form.Item label={t('owningAgent')} name="agentId" rules={[{ required: true, message: t('selectOwningAgent') }]}>
@@ -1365,18 +1412,21 @@ export function ExecutorListPage() {
               ]} />
             </Form.Item>
           </div>
-          {isQoderClientKind(clientKind) && (
+          {(isQoderClientKind(clientKind) || createIsClaude) && (
             <div className="executor-form-row">
-              <Form.Item label={t('qoderModel')} name="model" rules={[{ required: true, message: t('selectModel') }]}>
-                <Select options={createQoderModelOptions} onChange={(model) => {
-                  form.setFieldsValue(resolveQoderLaunchOptions(model, form.getFieldsValue()));
+              <Form.Item label={createIsClaude ? t('claudeModel') : t('qoderModel')} name="model"
+                rules={[{ required: true, message: createIsClaude ? t('selectClaudeModel') : t('selectModel') }]}>
+                <Select options={createIsClaude ? createClaudeModelOptions : createQoderModelOptions} onChange={(model) => {
+                  form.setFieldsValue(createIsClaude
+                    ? resolveClaudeLaunchOptions(model, form.getFieldsValue())
+                    : resolveQoderLaunchOptions(model, form.getFieldsValue()));
                 }} />
               </Form.Item>
               <Form.Item label={t('reasoning')} name="reasoningEffort" rules={[{ required: true, message: t('required') }]}>
-                <Select options={qoderModelOptions.reasoningEfforts} />
+                <Select options={createIsClaude ? claudeModelOptions.reasoningEfforts : qoderModelOptions.reasoningEfforts} />
               </Form.Item>
               <Form.Item label={t('context')} name="contextWindow" rules={[{ required: true, message: t('required') }]}>
-                <Select options={qoderModelOptions.contextWindows} />
+                <Select options={createIsClaude ? claudeModelOptions.contextWindows : qoderModelOptions.contextWindows} />
               </Form.Item>
             </div>
           )}
