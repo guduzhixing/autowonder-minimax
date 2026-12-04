@@ -297,7 +297,7 @@ class ExecutorLaunchConfigServiceTest {
 
     @Test
     void readStoredConfig_returns_only_memory_mode_for_a_non_qoder_executor() {
-        when(executorDao.findById(9L)).thenReturn(executor(9L, "CODEX_CLI",
+        when(executorDao.findById(9L)).thenReturn(executor(9L, "CURSOR_CLI",
                 "{\"model\":\"qmodel_38max\",\"memoryMode\":\"provider-local\"}", 2));
 
         ExecutorLaunchConfigVO vo = service.readStoredConfig(9L, TENANT);
@@ -477,7 +477,7 @@ class ExecutorLaunchConfigServiceTest {
         when(executorDao.findById(9L)).thenReturn(executor(9L, null, null, 1));
 
         BizException ex = assertThrows(BizException.class, () -> service.updateConfig(9L, TENANT,
-                recoveryReq("CODEX_CLI", 1, "platform", "qmodel_38max", "medium", "260000"), USER));
+                recoveryReq("CURSOR_CLI", 1, "platform", "qmodel_38max", "medium", "260000"), USER));
         assertEquals("17009", ex.getCode());
         verify(executorDao, never()).updateLaunchConfig(anyLong(), anyLong(), anyString(), anyInt(), anyLong());
         verify(executorDao, never()).updateLaunchConfigWithClientKind(anyLong(), anyLong(), anyString(), anyString(),
@@ -627,6 +627,72 @@ class ExecutorLaunchConfigServiceTest {
         assertNull(config.model);
         assertNull(config.reasoningEffort);
         assertNull(config.contextWindow);
+    }
+
+    @Test
+    void resolveForCreate_for_codex_defaults_to_minimax_m4_and_stores_no_context_window() {
+        ExecutorLaunchConfigService.LaunchConfig config =
+                service.resolveForCreate(TENANT, create("CODEX_CLI", "platform", null, null, null));
+
+        assertEquals("MiniMax-M4", config.model);
+        assertEquals("medium", config.reasoningEffort);
+        // The Codex launch-arg policy sends model and reasoning effort only; the context window is not stored.
+        assertNull(config.contextWindow);
+    }
+
+    @Test
+    void resolveForCreate_for_codex_validates_the_model_against_the_static_minimax_table() {
+        ExecutorLaunchConfigService.LaunchConfig config =
+                service.resolveForCreate(TENANT, create("CODEX_CLI", "platform", "MiniMax-M3.1-Flash", "low", null));
+        assertEquals("MiniMax-M3.1-Flash", config.model);
+        assertEquals("low", config.reasoningEffort);
+
+        BizException ex = assertThrows(BizException.class, () ->
+                service.resolveForCreate(TENANT, create("CODEX_CLI", "platform", "qmodel_38max", "low", null)));
+        assertEquals("17006", ex.getCode());
+    }
+
+    @Test
+    void resolveForCreate_for_codex_rejects_reasoning_effort_none() {
+        // MiniMax-M4 cannot disable thinking, so the descriptor never offers "none" for the Codex family.
+        assertThrows(BizException.class, () ->
+                service.resolveForCreate(TENANT, create("CODEX_CLI", "platform", null, "none", null)));
+    }
+
+    @Test
+    void requireCompleteConfig_for_codex_keeps_model_and_reasoning_and_drops_the_context_window() {
+        when(executorDao.findById(9L)).thenReturn(executor(9L, "CODEX_CLI",
+                "{\"model\":\"MiniMax-M4\",\"reasoningEffort\":\"low\",\"contextWindow\":\"400000\","
+                        + "\"memoryMode\":\"platform\"}", 2));
+
+        ExecutorLaunchConfigService.LaunchConfig config = service.requireCompleteConfig(9L, TENANT);
+
+        assertEquals("MiniMax-M4", config.model);
+        assertEquals("low", config.reasoningEffort);
+        assertNull(config.contextWindow);
+    }
+
+    @Test
+    void requireCompleteConfig_for_codex_refuses_a_config_without_reasoning_effort() {
+        when(executorDao.findById(9L)).thenReturn(executor(9L, "CODEX_CLI",
+                "{\"model\":\"MiniMax-M4\",\"memoryMode\":\"platform\"}", 2));
+
+        BizException ex = assertThrows(BizException.class, () -> service.requireCompleteConfig(9L, TENANT));
+        assertEquals("17007", ex.getCode());
+    }
+
+    @Test
+    void readStoredConfig_for_codex_exposes_model_and_reasoning_but_no_context_window() {
+        when(executorDao.findById(9L)).thenReturn(executor(9L, "CODEX_CLI",
+                "{\"model\":\"MiniMax-M4\",\"reasoningEffort\":\"high\",\"contextWindow\":\"400000\","
+                        + "\"memoryMode\":\"none\"}", 3));
+
+        ExecutorLaunchConfigVO vo = service.readStoredConfig(9L, TENANT);
+
+        assertEquals("MiniMax-M4", vo.getModel());
+        assertEquals("high", vo.getReasoningEffort());
+        assertNull(vo.getContextWindow());
+        assertEquals("none", vo.getMemoryMode());
     }
 
     @Test

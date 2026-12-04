@@ -1,0 +1,255 @@
+package com.aliyun.autowonder.executor;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+public class ExecutorProviderDescriptorTest {
+
+    private static final List<String> CREATABLE_KINDS = List.of(
+            "CLAUDE_CODE",
+            "QODER_CLI",
+            "QODER_CN_CLI",
+            "CODEX_CLI");
+
+    private static final List<String> REGISTERED_KINDS = List.of(
+            "CLAUDE_CODE",
+            "QODER_CLI",
+            "QODER_CN_CLI",
+            "CODEX_CLI",
+            "CURSOR_CLI");
+
+    private static final List<String> MINIMAX_STATIC_MODELS = List.of(
+            "MiniMax-M4",
+            "MiniMax-M3.1-Flash");
+
+    @Test
+    void creatableKindsAreExactAndInCreationOrder() {
+        assertEquals(CREATABLE_KINDS, ExecutorProviderDescriptor.creatableKinds());
+
+        for (String clientKind : CREATABLE_KINDS) {
+            assertTrue(
+                    descriptor(clientKind).creatable(),
+                    () -> clientKind + " should be creatable");
+        }
+
+        assertFalse(descriptor("CURSOR_CLI").creatable());
+    }
+
+    @Test
+    void everyRegisteredDescriptorIsInternallyConsistent() {
+        for (String clientKind : REGISTERED_KINDS) {
+            ExecutorProviderDescriptor descriptor = descriptor(clientKind);
+
+            assertAll(
+                    clientKind,
+                    () -> assertEquals(clientKind, descriptor.clientKind()),
+                    () -> assertNonBlank(descriptor.provider(), "provider", clientKind),
+                    () -> assertNotNull(descriptor.modelSource(), "modelSource"),
+                    () -> assertNotNull(descriptor.staticModels(), "staticModels"),
+                    () -> assertNotNull(descriptor.contextWindows(), "contextWindows"),
+                    () -> assertNotNull(descriptor.reasoningEfforts(), "reasoningEfforts"),
+                    () -> assertNotNull(descriptor.launchArgPolicy(), "launchArgPolicy"),
+                    () -> assertFalse(
+                            descriptor.reasoningEfforts().isEmpty(),
+                            "reasoningEfforts must not be empty"),
+                    () -> assertContextWindowIsConsistent(descriptor));
+
+            if (descriptor.creatable()) {
+                assertNonBlank(descriptor.labelKey(), "labelKey", clientKind);
+                assertNonBlank(descriptor.descriptionKey(), "descriptionKey", clientKind);
+            }
+
+            if (descriptor.modelSource() == ModelSource.STATIC) {
+                assertFalse(
+                        descriptor.staticModels().isEmpty(),
+                        "STATIC descriptor must expose static models");
+                assertNotNull(descriptor.defaultModel(), "defaultModel");
+                assertTrue(
+                        descriptor.staticModels().contains(descriptor.defaultModel()),
+                        "STATIC descriptor must contain its default model");
+            }
+
+            if (descriptor.modelSource() == ModelSource.CATALOG) {
+                assertTrue(
+                        descriptor.staticModels().isEmpty(),
+                        "CATALOG descriptor must not expose static models");
+            }
+        }
+    }
+
+    @Test
+    void launchArgPolicyConstantsHonorTheirContracts() {
+        LaunchArgPolicy none = LaunchArgPolicy.NONE;
+        LaunchArgPolicy full = LaunchArgPolicy.FULL;
+        LaunchArgPolicy modelAndReasoning = LaunchArgPolicy.MODEL_AND_REASONING;
+
+        assertAll(
+                () -> assertFalse(none.model()),
+                () -> assertFalse(none.reasoningEffort()),
+                () -> assertFalse(none.contextWindow()),
+                () -> assertTrue(full.model()),
+                () -> assertTrue(full.reasoningEffort()),
+                () -> assertTrue(full.contextWindow()),
+                () -> assertTrue(modelAndReasoning.model()),
+                () -> assertTrue(modelAndReasoning.reasoningEffort()),
+                () -> assertFalse(modelAndReasoning.contextWindow()));
+    }
+
+    @Test
+    void miniMaxDescriptorsHaveExpectedStaticConfiguration() {
+        for (String clientKind : List.of("CLAUDE_CODE", "CODEX_CLI")) {
+            ExecutorProviderDescriptor descriptor = descriptor(clientKind);
+
+            assertAll(
+                    clientKind,
+                    () -> assertEquals(ModelSource.STATIC, descriptor.modelSource()),
+                    () -> assertEquals(MINIMAX_STATIC_MODELS, descriptor.staticModels()),
+                    () -> assertEquals("MiniMax-M4", descriptor.defaultModel()),
+                    () -> assertEquals(List.of(1_000_000), descriptor.contextWindows()),
+                    () -> assertTrue(descriptor.creatable()));
+        }
+    }
+
+    @Test
+    void miniMaxReasoningEffortsDoNotContainNone() {
+        for (String clientKind : List.of("CLAUDE_CODE", "CODEX_CLI")) {
+            ExecutorProviderDescriptor descriptor = descriptor(clientKind);
+
+            assertFalse(
+                    descriptor.reasoningEfforts().contains("none"),
+                    () -> clientKind + " must not support the none reasoning effort");
+        }
+    }
+
+    @Test
+    void qoderDescriptorsUseCatalogAndFullLaunchArguments() {
+        for (String clientKind : List.of("QODER_CLI", "QODER_CN_CLI")) {
+            ExecutorProviderDescriptor descriptor = descriptor(clientKind);
+
+            assertAll(
+                    clientKind,
+                    () -> assertEquals(ModelSource.CATALOG, descriptor.modelSource()),
+                    () -> assertTrue(descriptor.staticModels().isEmpty()),
+                    () -> assertTrue(descriptor.catalogFeature()),
+                    () -> assertEquals(LaunchArgPolicy.FULL, descriptor.launchArgPolicy()),
+                    () -> assertTrue(descriptor.creatable()));
+        }
+    }
+
+    @Test
+    void registeredPoliciesAndCursorConfigurationMatchRegistryFacts() {
+        assertAll(
+                () -> assertEquals(
+                        LaunchArgPolicy.NONE,
+                        descriptor("CLAUDE_CODE").launchArgPolicy()),
+                () -> assertEquals(
+                        LaunchArgPolicy.MODEL_AND_REASONING,
+                        descriptor("CODEX_CLI").launchArgPolicy()),
+                () -> assertEquals(
+                        ModelSource.FREEFORM,
+                        descriptor("CURSOR_CLI").modelSource()),
+                () -> assertFalse(descriptor("CURSOR_CLI").creatable()));
+    }
+
+    @Test
+    void clientKindLookupIgnoresCaseAndSurroundingWhitespace() {
+        ExecutorProviderDescriptor expected = descriptor("CLAUDE_CODE");
+
+        assertEquals(
+                expected,
+                ExecutorProviderDescriptor.forClientKind("  cLaUdE_CoDe  ")
+                        .orElseThrow());
+    }
+
+    @Test
+    void unknownClientKindsAndProviderReturnEmpty() {
+        assertAll(
+                () -> assertTrue(
+                        ExecutorProviderDescriptor.forClientKind("QODER_WEB").isEmpty()),
+                () -> assertTrue(
+                        ExecutorProviderDescriptor.forClientKind("").isEmpty()),
+                () -> assertTrue(
+                        ExecutorProviderDescriptor.forClientKind(null).isEmpty()),
+                () -> assertTrue(
+                        ExecutorProviderDescriptor.forProvider(
+                                        "definitely-not-a-registered-provider")
+                                .isEmpty()));
+    }
+
+    @Test
+    void everyRegisteredProviderCanBeLookedUp() {
+        for (String clientKind : REGISTERED_KINDS) {
+            ExecutorProviderDescriptor descriptor = descriptor(clientKind);
+            String provider = descriptor.provider();
+
+            assertEquals(
+                    descriptor,
+                    ExecutorProviderDescriptor.forProvider(provider).orElseThrow(),
+                    () -> "Provider lookup failed for " + clientKind);
+        }
+    }
+
+    @Test
+    void staticModelsCannotBeMutated() {
+        ExecutorProviderDescriptor descriptor = descriptor("CLAUDE_CODE");
+
+        assertThrows(
+                UnsupportedOperationException.class,
+                () -> {
+                    descriptor.staticModels().add("__unexpected_model__");
+                });
+
+        assertEquals(MINIMAX_STATIC_MODELS, descriptor.staticModels());
+    }
+
+    @Test
+    void staticModelOptionsAreMutableDefensiveCopies() {
+        ExecutorProviderDescriptor descriptor = descriptor("CLAUDE_CODE");
+        List<String> options = descriptor.staticModelOptions();
+
+        assertEquals(MINIMAX_STATIC_MODELS, options);
+
+        assertDoesNotThrow(() -> {
+            options.add("__temporary_model__");
+        });
+        assertTrue(options.contains("__temporary_model__"));
+        assertEquals(MINIMAX_STATIC_MODELS, descriptor.staticModels());
+        assertEquals(MINIMAX_STATIC_MODELS, descriptor.staticModelOptions());
+
+        options.clear();
+        assertTrue(options.isEmpty());
+        assertEquals(MINIMAX_STATIC_MODELS, descriptor.staticModels());
+        assertEquals(MINIMAX_STATIC_MODELS, descriptor.staticModelOptions());
+    }
+
+    private static ExecutorProviderDescriptor descriptor(String clientKind) {
+        return ExecutorProviderDescriptor.forClientKind(clientKind)
+                .orElseThrow(() -> new AssertionError(
+                        "No descriptor registered for client kind " + clientKind));
+    }
+
+    private static void assertNonBlank(String value, String field, String clientKind) {
+        assertNotNull(value, () -> clientKind + " has null " + field);
+        assertFalse(value.isBlank(), () -> clientKind + " has blank " + field);
+    }
+
+    private static void assertContextWindowIsConsistent(
+            ExecutorProviderDescriptor descriptor) {
+        Integer defaultContextWindow = descriptor.defaultContextWindow();
+
+        if (defaultContextWindow != null) {
+            assertTrue(
+                    descriptor.contextWindows().contains(defaultContextWindow),
+                    () -> descriptor.clientKind()
+                            + " defaultContextWindow must be present in contextWindows");
+        }
+    }
+}

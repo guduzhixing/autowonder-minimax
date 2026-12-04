@@ -55,8 +55,7 @@ public class ExecutorLaunchConfigService {
         ExecutorDO executor = requireExecutor(id, tenantId);
         LaunchConfig stored = parse(executor.getLaunchConfig());
         int version = versionOf(executor);
-        String provider = ExecutorLaunchOptionsService.resolveProvider(executor.getClientKind());
-        return toVo(stored, version, ExecutorLaunchOptionsService.isQoderFamily(provider));
+        return toVo(stored, version, ExecutorProviderDescriptor.forClientKind(executor.getClientKind()));
     }
 
     /**
@@ -85,8 +84,8 @@ public class ExecutorLaunchConfigService {
         if (rows == 0) {
             throw new BizException(ErrorCode.EXECUTOR_LAUNCH_CONFIG_VERSION_CONFLICT);
         }
-        return toVo(stored, expectedVersion + 1, ExecutorLaunchOptionsService.isQoderFamily(
-                ExecutorLaunchOptionsService.resolveProvider(kindToPersist != null ? kindToPersist : executor.getClientKind())));
+        return toVo(stored, expectedVersion + 1, ExecutorProviderDescriptor.forClientKind(
+                kindToPersist != null ? kindToPersist : executor.getClientKind()));
     }
 
     public LaunchConfig previewConfig(long id, long tenantId, UpdateExecutorLaunchConfigRequest request) {
@@ -135,8 +134,8 @@ public class ExecutorLaunchConfigService {
                 executor.getClientKind());
         if (executorDao.updateLaunchConfig(id, tenantId, mergePolicy(executor.getLaunchConfig(), stored.modelUpgradePolicy), request.getVersion(), userId) == 0)
             throw new BizException(ErrorCode.EXECUTOR_LAUNCH_CONFIG_VERSION_CONFLICT);
-        return toVo(stored, request.getVersion() + 1, ExecutorLaunchOptionsService.isQoderFamily(
-                ExecutorLaunchOptionsService.resolveProvider(executor.getClientKind())));
+        return toVo(stored, request.getVersion() + 1,
+                ExecutorProviderDescriptor.forClientKind(executor.getClientKind()));
     }
 
     private String mergePolicy(String json, ModelUpgradePolicy policy) {
@@ -215,19 +214,30 @@ public class ExecutorLaunchConfigService {
         if (!isNotBlank(stored.memoryMode)) {
             throw incomplete();
         }
-        if (!ExecutorLaunchOptionsService.isQoderFamily(provider)) {
+        // Which model settings a complete config must hold is the descriptor's launch-arg policy: a family
+        // that sends no model arguments (Claude Code, Cursor) is complete with memory mode alone and any
+        // stored model values are dropped; a family that sends an argument must hold a value for it, and a
+        // sent model must still be offered by the family's catalog/static table.
+        ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forProvider(provider);
+        ExecutorProviderDescriptor.LaunchArgPolicy policy = descriptor == null
+                ? ExecutorProviderDescriptor.LaunchArgPolicy.NONE : descriptor.launchArgPolicy();
+        if (!policy.sendsModelSettings()) {
             stored.model = null;
             stored.reasoningEffort = null;
             stored.contextWindow = null;
             return stored;
         }
-        if (!isNotBlank(stored.model) || !isNotBlank(stored.reasoningEffort)
-                || !isNotBlank(stored.contextWindow)) {
+        if ((policy.model() && !isNotBlank(stored.model))
+                || (policy.reasoningEffort() && !isNotBlank(stored.reasoningEffort))
+                || (policy.contextWindow() && !isNotBlank(stored.contextWindow))) {
             throw incomplete();
         }
-        if (!modelIds(tenantId, provider).contains(stored.model)) {
+        if (policy.model() && !modelIds(tenantId, provider).contains(stored.model)) {
             throw BizException.keyed(ErrorCode.EXECUTOR_LAUNCH_CONFIG_MODEL_INVALID, "executor.config.saved_model_unavailable",
                     new Object[]{stored.model}, "已保存的模型 " + stored.model + " 已不可用，请重新选择并保存启动配置");
+        }
+        if (!policy.contextWindow()) {
+            stored.contextWindow = null;
         }
         return stored;
     }
@@ -249,7 +259,10 @@ public class ExecutorLaunchConfigService {
         String provider = ExecutorLaunchOptionsService.resolveProvider(clientKind);
         LaunchConfig config = new LaunchConfig();
         config.memoryMode = options.resolveMemoryMode(memoryMode);
-        if (!ExecutorLaunchOptionsService.isQoderFamily(provider)) {
+        ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forProvider(provider);
+        ExecutorProviderDescriptor.LaunchArgPolicy policy = descriptor == null
+                ? ExecutorProviderDescriptor.LaunchArgPolicy.NONE : descriptor.launchArgPolicy();
+        if (!policy.sendsModelSettings()) {
             return config;
         }
         String requested = model == null ? null : model.trim();
@@ -257,11 +270,20 @@ public class ExecutorLaunchConfigService {
             config.model = requested;
         } else if (requireKnownModel || isNotBlank(requested)) {
             throw new BizException(ErrorCode.EXECUTOR_LAUNCH_CONFIG_MODEL_INVALID);
+        } else if (descriptor.modelSource() == ExecutorProviderDescriptor.ModelSource.STATIC) {
+            config.model = descriptor.defaultModel();
         } else {
             config.model = ExecutorLaunchOptionsService.chooseModel(options.models(tenantId, provider), requested);
         }
         config.reasoningEffort = options.resolveReasoningEffort(config.model, reasoningEffort);
-        config.contextWindow = options.resolveContextWindow(contextWindow);
+        if (descriptor != null && !descriptor.reasoningEfforts().contains(config.reasoningEffort)) {
+            throw BizException.keyed(ErrorCode.PARAM_INVALID, "executor.option.only_supported",
+                    new Object[]{"reasoningEffort", String.join("/", descriptor.reasoningEfforts())},
+                    "reasoningEffort 仅支持 " + String.join("/", descriptor.reasoningEfforts()));
+        }
+        if (policy.contextWindow()) {
+            config.contextWindow = options.resolveContextWindow(contextWindow);
+        }
         return config;
     }
 
@@ -279,6 +301,11 @@ public class ExecutorLaunchConfigService {
 
 
     private List<String> modelIds(long tenantId, String provider) {
+        ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forProvider(provider);
+        if (descriptor != null
+                && descriptor.modelSource() == ExecutorProviderDescriptor.ModelSource.STATIC) {
+            return descriptor.staticModelOptions().stream().map(SelectOptionVO::getValue).toList();
+        }
         return options.models(tenantId, provider).stream().map(SelectOptionVO::getValue).toList();
     }
 
@@ -303,11 +330,16 @@ public class ExecutorLaunchConfigService {
         }
     }
 
-    private static ExecutorLaunchConfigVO toVo(LaunchConfig config, int version, boolean qoder) {
+    private static ExecutorLaunchConfigVO toVo(LaunchConfig config, int version,
+            ExecutorProviderDescriptor descriptor) {
+        // The VO only exposes the model settings the family's launch-arg policy actually sends: families that
+        // send nothing (Claude Code, Cursor) report them null even when a legacy row still holds values.
+        ExecutorProviderDescriptor.LaunchArgPolicy policy = descriptor == null
+                ? ExecutorProviderDescriptor.LaunchArgPolicy.NONE : descriptor.launchArgPolicy();
         ExecutorLaunchConfigVO vo = new ExecutorLaunchConfigVO();
-        vo.setModel(qoder ? config.model : null);
-        vo.setReasoningEffort(qoder ? config.reasoningEffort : null);
-        vo.setContextWindow(qoder ? config.contextWindow : null);
+        vo.setModel(policy.model() ? config.model : null);
+        vo.setReasoningEffort(policy.reasoningEffort() ? config.reasoningEffort : null);
+        vo.setContextWindow(policy.contextWindow() ? config.contextWindow : null);
         vo.setMemoryMode(config.memoryMode);
         vo.setMaxConcurrentDispatches(config.maxConcurrentDispatches);
         vo.setModelUpgradePolicy(config.modelUpgradePolicy);
@@ -359,7 +391,11 @@ public class ExecutorLaunchConfigService {
                     || level.getModel() == null || level.getModel().isBlank()
                     || level.getModel().length() > 200 || !level.getModel().matches("[A-Za-z0-9_.:/+-]+")
                     || !models.add(level.getModel())) throw invalidPolicy();
-            if (policy.isEnabled() && ExecutorLaunchOptionsService.isQoderFamily(provider)
+            // Only CATALOG families have their upgrade-policy models validated against the platform catalog;
+            // STATIC/FREEFORM families keep operator-filled ids that the provider validates at launch time.
+            ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forProvider(provider);
+            if (policy.isEnabled() && descriptor != null
+                    && descriptor.modelSource() == ExecutorProviderDescriptor.ModelSource.CATALOG
                     && !modelIds(tenantId, provider).contains(level.getModel()))
                 throw new BizException(ErrorCode.EXECUTOR_LAUNCH_CONFIG_MODEL_INVALID);
             previous = level.getEntryCount();
