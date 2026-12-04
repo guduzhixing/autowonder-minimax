@@ -1,14 +1,28 @@
 import { i18n } from '@/shared/i18n';
 import type { ExecutorModelCatalogModel, ExecutorModelCatalogProvider } from './api';
+import {
+  chooseStaticModel,
+  descriptorForClientKind,
+  isMinimaxStaticModel,
+  MINIMAX_DEFAULT_MODEL,
+  optionsForModel,
+  resolveLaunchOptionsForKind,
+  staticModelOptionsForClientKind,
+  type ExecutorLaunchOptions,
+  type ExecutorModelOptions,
+  type ExecutorSelectOption,
+} from './executorOptions';
 
-export type QoderSelectOption = { value: string; label: string };
+// Compatibility facade: the generic per-family option resolution lives in
+// executorOptions.ts (descriptor registry). This module keeps the historical
+// Qoder/Claude export names and signatures so existing imports
+// (ExecutorListPage, ModelUpgradePolicyEditor, tests) keep working unchanged.
 
-export type QoderModelOptions = {
-  contextWindows: QoderSelectOption[];
-  reasoningEfforts: QoderSelectOption[];
-  defaultContextWindow: string;
-  defaultReasoningEffort: string;
-};
+export type QoderSelectOption = ExecutorSelectOption;
+
+export type QoderModelOptions = ExecutorModelOptions;
+
+export type QoderLaunchOptions = ExecutorLaunchOptions;
 
 const QODER_MODELS: { value: string; label?: string; key?: 'modelAuto' | 'modelUltimate' | 'modelPerformance' | 'modelEfficient' | 'modelLite' }[] = [
   { value: 'auto', key: 'modelAuto' },
@@ -30,9 +44,7 @@ const QODER_MODELS: { value: string; label?: string; key?: 'modelAuto' | 'modelU
 ];
 
 export function qoderProviderForClientKind(kind?: string | null): ExecutorModelCatalogProvider | undefined {
-  if (kind === 'QODER_CLI') return 'qoder';
-  if (kind === 'QODER_CN_CLI') return 'qodercn';
-  return undefined;
+  return descriptorForClientKind(kind)?.provider;
 }
 
 export function resolveQoderModelOptions(models?: ExecutorModelCatalogModel[] | null): QoderSelectOption[] {
@@ -46,94 +58,40 @@ export function chooseQoderModel(options: QoderSelectOption[], saved?: string): 
   return options.find((option) => option.value === 'auto')?.value ?? options[0]?.value ?? '';
 }
 
-const CONTEXT_WINDOWS: QoderSelectOption[] = [
-  { value: '1000000', label: '1M' },
-  { value: '400000', label: '400K' },
-  { value: '260000', label: '260K' },
-];
-
 export function qoderOptionsForModel(model: string): QoderModelOptions {
-  return {
-    contextWindows: CONTEXT_WINDOWS,
-    reasoningEfforts: [
-      { value: 'max', label: i18n.t('executor:reasonMax') },
-      { value: 'xhigh', label: i18n.t('executor:reasonExtraHigh') },
-      { value: 'high', label: i18n.t('executor:reasonHigh') },
-      { value: 'medium', label: i18n.t('executor:reasonMedium') },
-      { value: 'low', label: i18n.t('executor:reasonLow') },
-      { value: 'none', label: i18n.t('executor:reasonNone') },
-    ],
-    defaultContextWindow: '260000',
-    defaultReasoningEffort: model === 'ultimate' ? 'high' : 'medium',
-  };
+  return optionsForModel('QODER_CLI', model);
+}
+
+export function resolveQoderLaunchOptions(model: string, current: Partial<QoderLaunchOptions>): QoderLaunchOptions {
+  return resolveLaunchOptionsForKind('QODER_CLI', model, current);
 }
 
 // ─── Claude Code family (MiniMax models) ─────────────────────────────────
 // The Claude Code executor runs on MiniMax models through the Anthropic-compatible
-// endpoint. There is no live provider catalog for it: the server (#2) returns this
+// endpoint. There is no live provider catalog for it: the server (#2) returns the
 // same static list from launchOptions, so the create form mirrors it locally.
+// The data itself is the shared MiniMax static table in executorOptions.ts,
+// which the Codex family reuses as well.
 // MiniMax-M4 cannot disable thinking, so the reasoning list never offers `none`.
 
-// Model ids are proper nouns shown verbatim in every locale, so the label is
-// derived from the id instead of repeating it as a UI string literal.
-const CLAUDE_MODEL_IDS = ['MiniMax-M4', 'MiniMax-M3.1-Flash'];
-
-const CLAUDE_MODELS: QoderSelectOption[] = CLAUDE_MODEL_IDS.map((id) => ({ value: id, label: id }));
-
-export const CLAUDE_DEFAULT_MODEL = 'MiniMax-M4';
+export const CLAUDE_DEFAULT_MODEL = MINIMAX_DEFAULT_MODEL;
 
 export function isClaudeModel(model?: string | null): boolean {
-  return !!model && CLAUDE_MODEL_IDS.includes(model);
+  return isMinimaxStaticModel(model);
 }
 
 export function resolveClaudeModelOptions(): QoderSelectOption[] {
-  return CLAUDE_MODELS;
+  return staticModelOptionsForClientKind('CLAUDE_CODE');
 }
 
 export function chooseClaudeModel(options: QoderSelectOption[], saved?: string): string {
-  if (saved && options.some((option) => option.value === saved)) return saved;
-  return options.find((option) => option.value === CLAUDE_DEFAULT_MODEL)?.value ?? options[0]?.value ?? '';
+  return chooseStaticModel(options, CLAUDE_DEFAULT_MODEL, saved);
 }
 
-export function claudeOptionsForModel(_model: string): QoderModelOptions {
-  return {
-    contextWindows: CONTEXT_WINDOWS,
-    reasoningEfforts: [
-      { value: 'max', label: i18n.t('executor:reasonMax') },
-      { value: 'xhigh', label: i18n.t('executor:reasonExtraHigh') },
-      { value: 'high', label: i18n.t('executor:reasonHigh') },
-      { value: 'medium', label: i18n.t('executor:reasonMedium') },
-      { value: 'low', label: i18n.t('executor:reasonLow') },
-    ],
-    defaultContextWindow: '1000000',
-    defaultReasoningEffort: 'medium',
-  };
+export function claudeOptionsForModel(model: string): QoderModelOptions {
+  return optionsForModel('CLAUDE_CODE', model);
 }
 
 export function resolveClaudeLaunchOptions(model: string, current: Partial<QoderLaunchOptions>): QoderLaunchOptions {
-  const options = claudeOptionsForModel(model);
-  return {
-    model,
-    reasoningEffort: options.reasoningEfforts.some(({ value }) => value === current.reasoningEffort)
-      ? current.reasoningEffort! : options.defaultReasoningEffort,
-    contextWindow: options.contextWindows.some(({ value }) => value === current.contextWindow)
-      ? current.contextWindow! : options.defaultContextWindow,
-  };
-}
-
-export type QoderLaunchOptions = {
-  model: string;
-  contextWindow: string;
-  reasoningEffort: string;
-};
-
-export function resolveQoderLaunchOptions(model: string, current: Partial<QoderLaunchOptions>): QoderLaunchOptions {
-  const options = qoderOptionsForModel(model);
-  return {
-    model,
-    reasoningEffort: options.reasoningEfforts.some(({ value }) => value === current.reasoningEffort)
-      ? current.reasoningEffort! : options.defaultReasoningEffort,
-    contextWindow: options.contextWindows.some(({ value }) => value === current.contextWindow)
-      ? current.contextWindow! : options.defaultContextWindow,
-  };
+  return resolveLaunchOptionsForKind('CLAUDE_CODE', model, current);
 }

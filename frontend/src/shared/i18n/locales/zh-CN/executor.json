@@ -123,6 +123,8 @@
   "selectModel": "请选择 Qoder 模型",
   "claudeModel": "Claude 模型",
   "selectClaudeModel": "请选择 Claude 模型",
+  "codexModel": "Codex 模型",
+  "selectCodexModel": "请选择 Codex 模型",
   "reasoning": "推理强度",
   "context": "上下文窗口",
   "name": "执行器名称",
