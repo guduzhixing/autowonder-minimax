@@ -34,6 +34,7 @@ class HarnessPreviewServiceTest {
     @BeforeEach
     void setUp() {
         when(launchOptions.requireCreatableClientKind("QODER_CLI")).thenReturn("QODER_CLI");
+        when(launchOptions.requireCreatableClientKind("CLAUDE_CODE")).thenReturn("CLAUDE_CODE");
         onboarding = onboardingService.prepare(7L, 70L,
                 Map.of("draft", Map.of("templateKey", "software-delivery"))).onboarding();
     }
@@ -104,6 +105,70 @@ class HarnessPreviewServiceTest {
         List<Map<String, Object>> conflicts = (List<Map<String, Object>>) preview.get("conflicts");
         assertEquals(5, conflicts.size());
         assertTrue(conflicts.stream().allMatch(item -> "MODEL_CATALOG_UNAVAILABLE".equals(item.get("code"))));
+    }
+
+    @Test
+    void claudePreviewFreezesStaticDefaultModelWithoutLiveCatalog() {
+        // liveCatalog 对 claude provider 恒为 null 且不应被调用：预检改走静态 MiniMax 清单。
+        Map<String, Object> preview = preview(
+                Map.of("onboardingId", onboarding.id(), "expectedVersion", onboarding.version(),
+                        "clientKind", "CLAUDE_CODE"));
+
+        assertNotNull(preview.get("snapshotId"));
+        assertEquals(List.of(), preview.get("conflicts"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> executors = (List<Map<String, Object>>) ((Map<String, Object>) preview.get("summary"))
+                .get("executors");
+        assertEquals(5, executors.size());
+        assertTrue(executors.stream().allMatch(item -> "MiniMax-M4".equals(item.get("model"))));
+        assertTrue(executors.stream().allMatch(item -> "STATIC_CATALOG".equals(item.get("modelSource"))));
+        assertTrue(executors.stream().allMatch(item -> "CLAUDE_CODE".equals(item.get("clientKind"))));
+        // 冻结内容经 JSON 序列化进快照后仍可读回同样的模型与来源（初始化服务按快照内容建执行器）。
+        HarnessSnapshotDO snapshot = dao.findSnapshot(Long.parseLong(String.valueOf(preview.get("snapshotId"))), 7L);
+        com.aliyun.autowonder.json.JSONArray frozen = previewService.content(snapshot).getJSONArray("executors");
+        assertEquals(5, frozen.size());
+        for (int index = 0; index < frozen.size(); index++) {
+            assertEquals("MiniMax-M4", frozen.getJSONObject(index).getString("model"));
+            assertEquals("STATIC_CATALOG", frozen.getJSONObject(index).getString("modelSource"));
+        }
+        org.mockito.Mockito.verify(launchOptions, org.mockito.Mockito.never())
+                .liveCatalog(org.mockito.ArgumentMatchers.anyLong(), org.mockito.ArgumentMatchers.anyString());
+    }
+
+    @Test
+    void claudeOverrideInsideStaticCatalogIsFrozen() {
+        Map<String, Object> preview = preview(
+                Map.of("onboardingId", onboarding.id(), "expectedVersion", onboarding.version(),
+                        "clientKind", "CLAUDE_CODE",
+                        "modelOverrides", Map.of("AW_AUTO_CR", Map.of("model", "MiniMax-M3.1-Flash"),
+                                "AW_AUTO_FS_DEV", Map.of("model", "MiniMax-M4"))));
+        assertEquals(List.of(), preview.get("conflicts"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> executors = (List<Map<String, Object>>) ((Map<String, Object>) preview.get("summary"))
+                .get("executors");
+        Map<String, Object> cr = executors.stream()
+                .filter(item -> "AW_AUTO_CR".equals(item.get("roleCode"))).findFirst().orElseThrow();
+        assertEquals("MiniMax-M3.1-Flash", cr.get("model"));
+        assertEquals("MODEL_OVERRIDE", cr.get("modelSource"));
+        // 显式覆盖为默认模型本身时，来源仍是 MODEL_OVERRIDE 而不是 STATIC_CATALOG。
+        Map<String, Object> dev = executors.stream()
+                .filter(item -> "AW_AUTO_FS_DEV".equals(item.get("roleCode"))).findFirst().orElseThrow();
+        assertEquals("MiniMax-M4", dev.get("model"));
+        assertEquals("MODEL_OVERRIDE", dev.get("modelSource"));
+    }
+
+    @Test
+    void claudeOverrideOutsideStaticCatalogConflicts() {
+        Map<String, Object> preview = preview(
+                Map.of("onboardingId", onboarding.id(), "expectedVersion", onboarding.version(),
+                        "clientKind", "CLAUDE_CODE",
+                        "modelOverrides", Map.of("AW_AUTO_CR", Map.of("model", "qmodel_latest"))));
+        assertNull(preview.get("snapshotId"));
+        @SuppressWarnings("unchecked")
+        List<Map<String, Object>> conflicts = (List<Map<String, Object>>) preview.get("conflicts");
+        assertEquals(1, conflicts.size());
+        assertEquals("MODEL_OVERRIDE_UNAVAILABLE", conflicts.get(0).get("code"));
+        assertEquals("AW_AUTO_CR", conflicts.get(0).get("roleCode"));
     }
 
     @Test
