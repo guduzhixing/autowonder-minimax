@@ -91,6 +91,51 @@ To connect an executor, follow the [client Runtime guide (Chinese)](docs/runtime
 
 See the [changelog](CHANGELOG.md) for release highlights and upgrade notes.
 
+## MiniMax M Plan Scale & 自有执行器配置
+
+Executors (`CLAUDE_CODE` / `CODEX_CLI` / `OPENCODE` / `QODER_CLI` / `QODER_CN_CLI` /
+`GEMINI_CLI`) and model providers (`minimax_cn` / `minimax_global` / `anthropic` / `openai` /
+`custom`) are decoupled, so you can run work items on your own **MiniMax M Plan Scale
+(月度会员)** subscription instead of Qoder quota.
+
+Keep the subscription key (starts with `sk-cp-`) out of Git — store it in a mode-`0600`
+user profile or in the platform's workspace environment variables:
+
+```bash
+# 1. Store the subscription key (never commit it)
+mkdir -p ~/.config/autowonder && chmod 700 ~/.config/autowonder
+cat > ~/.config/autowonder/minimax.env <<'EOF'
+MINIMAX_API_KEY=sk-cp-xxxxxxxxxxxxxxxx
+EOF
+chmod 600 ~/.config/autowonder/minimax.env
+
+# 2. Patch the official Runtime to allow claude / codex / opencode providers
+npm pack @alicloud/autowonder@0.3.53 && tar xzf alicloud-autowonder-0.3.53.tgz
+./runtime-patch/apply-patch.sh ./package     # idempotent; AW_ALLOWED_PROVIDERS overrides the allowlist
+
+# 3. Verify the adapter without any network call (key is masked in the output)
+AW_SHIM_LOG_DIR=/tmp/aw-shim-log bash adapter/qodercli-shim.sh --self-check
+
+# 4. Run Claude Code CLI locally against MiniMax without touching ~/.claude/settings.json
+bash adapter/claude-minimax.sh --print "用一句话介绍你自己"
+
+# 5. Offline verification without a real key
+python3 mock-platform/mock_minimax.py --port 18991
+```
+
+Endpoints: China `https://api.minimaxi.com/anthropic` (Anthropic protocol) and
+`https://api.minimaxi.com/v1` (OpenAI protocol); global `api.minimax.io`. Primary model
+`MiniMax-M4` (1M context), secondary `MiniMax-M3.1-Flash`; `MiniMax-M2.7` / `M2.5` and any
+custom FREEFORM model ID are also accepted. Platform UI: `/settings/ai` for AI provider
+settings and the MiniMax M Plan quota dashboard (5-hour rolling window + weekly quota).
+
+Guides (Chinese):
+
+* [自有执行器与 MiniMax 配置指南](docs-minimax/自有执行器与MiniMax配置指南.md) — architecture
+  matrix, quick start, self-hosted executor configuration, Mock verification, troubleshooting
+* [MiniMax M Plan Scale 接入与验证指南](docs-minimax/MiniMax-M-Plan-Scale接入与验证指南.md) —
+  M Plan quota dashboard, endpoints, credential placement, end-to-end verification
+
 ## License
 
 AutoWonder Community's original code and documentation are distributed under the

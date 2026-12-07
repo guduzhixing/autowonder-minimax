@@ -3,6 +3,13 @@
 > 适用范围：第一阶段改造成果（issue #1/#2/#3，分支 `dev/minimax-executor`）。
 > 原理一句话：执行器 harness 换成 **Claude Code**，模型后端指向 **MiniMax 的 Anthropic 兼容端点**，
 > 用你的 MiniMax 订阅额度跑工单，而不是 Qoder 额度。
+>
+> 📌 **本文是历史演进记录。** 当前版本的完整配置口径（执行器 × 模型提供商解耦、5 个提供商预设、
+> OpenCode / Gemini CLI、9 个环境变量预设、M Plan 配额看板、Mock 联调与排障）请以
+> **[自有执行器与MiniMax配置指南.md](自有执行器与MiniMax配置指南.md)** 为准；
+> M Plan 额度看板与端到端验证细节见
+> **[MiniMax-M-Plan-Scale接入与验证指南.md](MiniMax-M-Plan-Scale接入与验证指南.md)**。
+> 端点域名以 `api.minimaxi.com`（国内）/ `api.minimax.io`（国际）为准。
 
 ## 0. 前置条件
 
@@ -50,7 +57,7 @@ Claude Code 的模型后端通过 settings 文件或环境变量指定，二选�
 ```json
 {
   "env": {
-    "ANTHROPIC_BASE_URL": "https://api.minimax.cn/anthropic",
+    "ANTHROPIC_BASE_URL": "https://api.minimaxi.com/anthropic",
     "ANTHROPIC_MODEL": "MiniMax-M4",
     "ANTHROPIC_AUTH_TOKEN": "<你的 MiniMax 订阅 Key>"
   }
@@ -62,12 +69,13 @@ Claude Code 的模型后端通过 settings 文件或环境变量指定，二选�
 在平台的工作区环境变量中配置（`ANTHROPIC_*` 不在平台保留名清单内，可下发到执行机）：
 
 ```
-ANTHROPIC_BASE_URL=https://api.minimax.cn/anthropic
+ANTHROPIC_BASE_URL=https://api.minimaxi.com/anthropic
 ANTHROPIC_MODEL=MiniMax-M4
 ANTHROPIC_AUTH_TOKEN=<你的 MiniMax 订阅 Key>
 ```
 
-注意端点域名：国内站是 `api.minimax.cn`，海外站是 `api.minimax.io`，**两站的 Key 不通用**，别填混。
+注意端点域名：国内站是 `api.minimaxi.com`，海外站是 `api.minimax.io`，**两站的 Key 不通用**，别填混。
+（旧文档里的 `api.minimax.cn` 已废弃，请勿再使用。）
 
 ## 4. 启动与验证
 
@@ -93,15 +101,19 @@ ANTHROPIC_AUTH_TOKEN=<你的 MiniMax 订阅 Key>
 | 报 402 / 错误码 1008 | 用错了 Key 类型：Anthropic 兼容端点要填**订阅 Key**（`sk-cp-` 开头），不能填按量付费 Key，反之亦然 |
 | 报 reasoning 相关错误（2013） | 某处把 reasoning 设成了 `none`；M4 不能关闭思考，改回 medium 及以上 |
 | 执行器启动即退出、报 provider 不支持 | Runtime 没打 patch，或升级 Runtime 后没重跑 `apply-patch.sh` |
-| 工单跑通但额度没变化 | 流量没走 MiniMax：检查 `ANTHROPIC_BASE_URL` 是否为 `.cn` 端点、settings 是否被 `--settings` 正确加载 |
+| 工单跑通但额度没变化 | 流量没走 MiniMax：检查 `ANTHROPIC_BASE_URL` 是否为 `api.minimaxi.com` 端点、settings 是否被 `--settings` 正确加载 |
 | 模型不生效（仍是默认行为） | 第 1 步平台模型选择与第 3 步 `ANTHROPIC_MODEL` 不一致；对齐为同一个模型名 |
 
 ## 7. 平台自带 AI（可选，与执行器无关）
 
 平台自身的 AI 助手（`CliExecutor`，默认调本机 `claude` 二进制走 Anthropic 官方端点）也可切到 MiniMax，
 属配置级改动（issue #4）：在服务端配置 `application-local.yml` 对应项中把
-`ANTHROPIC_BASE_URL` 改为 `https://api.minimax.cn/anthropic`、`ANTHROPIC_AUTH_TOKEN` 填订阅 Key、
+`ANTHROPIC_BASE_URL` 改为 `https://api.minimaxi.com/anthropic`、`ANTHROPIC_AUTH_TOKEN` 填订阅 Key、
 `ANTHROPIC_MODEL` 改为 `MiniMax-M4` 后重启服务端即可；不改则保持官方端点行为不变。
+
+> 当前版本已改为在 **设置 → AI**（`/settings/ai`）页面直接选择模型提供商、接口协议、Base URL 与默认模型，
+> 并在同一页的 **MiniMax** 页签查看 M Plan Scale 配额看板；详见
+> [自有执行器与MiniMax配置指南.md](自有执行器与MiniMax配置指南.md) 第 2.4 节。
 
 ## 8. 适配器部署形态（daemon 派单后端的现实约束与对策）
 
