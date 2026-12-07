@@ -1,0 +1,7 @@
+{
+  "base_resp": {
+    "status_code": 1004,
+    "status_msg": "cookie is missing, log in again"
+  },
+  "model_remains": []
+}

@@ -1,0 +1,22 @@
+{
+  "base_resp": {
+    "status_code": 0,
+    "status_msg": "success"
+  },
+  "model_remains": [
+    {
+      "model_name": "MiniMax-M2.7",
+      "current_interval_total_count": 4500,
+      "current_interval_usage_count": 3600,
+      "start_time": 1765065600000,
+      "end_time": 1765083600000,
+      "remains_time": 7200000,
+      "current_weekly_total_count": 0,
+      "current_weekly_usage_count": 0,
+      "weekly_start_time": null,
+      "weekly_end_time": null,
+      "weekly_remains_time": null,
+      "current_weekly_status": 3
+    }
+  ]
+}

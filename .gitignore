@@ -91,3 +91,6 @@ docs/superpowers/
 /docs/community/data/
 # Database backups written by docs/community/upgrade-db.sh
 /docs/community/backups/
+
+# Local executor shim secrets
+/adapter/shim.env

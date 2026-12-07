@@ -1,42 +1,38 @@
-# runtime-patch — 放行官方 Runtime 的 claude provider（issue #1）
+# runtime-patch — 放行官方 Runtime 多执行器 Provider（patch #1 + #2）
 
-官方 Runtime（npm 包 `@alicloud/autowonder`）的 Go daemon 本已实现 claude provider，
-但 JS 启动层 `bin/cli.js` 硬拒绝一切非 Qoder provider。本 patch 只动 JS 层、最小化放行 claude，
-使执行器可以「Claude Code harness + MiniMax M4」方式运行（方案 A）。
+官方 Runtime（npm 包 `@alicloud/autowonder@0.3.53`）的 JS 启动层 `bin/cli.js` 默认硬拒绝一切非 Qoder provider。
+本目录提供可重放、幂等的 `apply-patch.sh` 与预打好补丁的 `cli.js`，放行多执行器 Provider 并支持通过环境变量 `AW_ALLOWED_PROVIDERS` 动态控制白名单。
 
 ## 内容
 
-- `apply-patch.sh` — 可重放、幂等的 patch 脚本（带 `autowonder-minimax patch #1` 标记判断；
-  每处替换锚定 0.3.53 原文并断言出现次数，上游漂移时报错退出而非误打）
-- `cli.js` — 脚本对 0.3.53 产出的 patched 全文（与脚本产出一致，可直接替换包内同名文件）
-- `verification.log` — 对照/消融/本体的三轮真实验证输出与验证边界
+- `apply-patch.sh` — 可重放、幂等的 patch 脚本（兼容未打补丁的官方 `0.3.53` 原文与已打 `#1` 的 `cli.js`；每处替换做精确锚点次数断言，上游漂移时报错退出而非误打）
+- `cli.js` — 脚本对 `@alicloud/autowonder@0.3.53` 产出的 patched 全文（含 `#1` + `#2`）
+- `tests/cli-patch.test.mjs` — 自动化单元测试（覆盖 `0.3.53 → #2`、`#1 → #2` 幂等升级、`AW_ALLOWED_PROVIDERS` 白名单解析、探测优先级、各 Provider 参数校验与真实子进程连接传递）
 
-## 改动点（共 8 处）
+## 改动点
 
-1. 从 `./shared` 追加导入既有的 `findOnPath`。
-2. `detectProvider()`：qoder 之后追加 claude 探测（qoder 仍排第一，双装机器默认行为不变）。
-3. `assertSupportedProvider()`：放行 `claude`，拒绝文案同步；其他 provider 仍硬拒绝。
-4. `cmdStart` 守卫：`ensureQoderReady` 改为仅 Qoder 家族调用（消融实测证明对 claude 必崩，必需项）。
-5. connect 用法行、`No agent CLI detected`（connect/start 两处）、帮助文本同步加入 claude。
+1. **导入 `findOnPath`**：从 `./shared` 导入既有 `findOnPath`，用于非 Qoder CLI 的 PATH 探测。
+2. **`AW_ALLOWED_PROVIDERS` 可配置白名单（patch #2）**：
+   - 默认值：`qoder,qodercn,claude,codex,opencode`
+   - 可通过环境变量覆盖（逗号分隔），例如：`AW_ALLOWED_PROVIDERS=qoder,qodercn,claude,codex,opencode,gemini`
+3. **`detectProvider()`**：`qoder` 始终排第一（双装机器默认行为不变，`qodercn` 仍需显式指定），随后按顺序探测白名单中允许的 `claude`、`codex`、`opencode`（及扩展项）。
+4. **`assertSupportedProvider()`**：放行 Qoder 家族（`qoder`、`qodercn`）及 `AW_ALLOWED_PROVIDERS` 中的 Provider；不在白名单内的 Provider 仍前置拒绝并给出清晰提示。
+5. **`cmdStart` 守卫**：`ensureQoderReady` 仅对 `isQoderFamilyProvider(provider)` 调用，避免非 Qoder Provider 启动崩溃。
+6. **参数守卫保持兼容**：
+   - `--model` / `--reasoning-effort`：支持 `codex`、`qoder`、`qodercn`（`claude` / `opencode` 模型通过平台环境变量或 `--settings` 下发）
+   - `--context-window`：仅 `qoder`、`qodercn`
+   - `--settings`：仅 `claude`
+7. **`require.main === module` 入口守卫**：命令行直跑行为不变，同时支持测试脚本安全导入内部解析函数。
 
-Qoder 逻辑零改动。
-
-## 使用
+## 使用方法
 
 ```bash
 npm pack @alicloud/autowonder@0.3.53
 tar xzf alicloud-autowonder-0.3.53.tgz
-./apply-patch.sh ./package
-# 然后按平台生成的启动命令运行，把 --provider 改为 claude，并加 --settings 指向 Claude 配置
+./runtime-patch/apply-patch.sh ./package
+
+# 运行单元测试
+node --test runtime-patch/tests/*.test.*
 ```
 
-## 已知边界
-
-- `--model` / `--reasoning-effort` 对 claude 仍会被官方既有检查拒绝——这是有意的：
-  claude 的模型走 `--settings` 文件或 `ANTHROPIC_MODEL` 环境变量，与服务端对非 Qoder 家族
-  不下发 `--model` 的现状契合。接 MiniMax 时 settings 里写
-  `ANTHROPIC_BASE_URL=https://api.minimax.cn/anthropic`、`ANTHROPIC_MODEL=MiniMax-M4`，
-  Key 走平台工作区环境变量下发，不写进任何文件。
-- reasoning 不得设 `none`（MiniMax-M4 不支持关闭思考）。
-- 每次官方 Runtime 升级后重跑 `apply-patch.sh`；若锚点断言失败，说明上游已漂移，
-  需人工比对新版 cli.js 后更新脚本，不要强行套用旧 patched 全文。
+> **提示（关于 Go daemon 派单表约束）**：若当前版本的闭源 `autowonder-daemon` 二进制在派单路径仅内置 `qoder`/`qodercn`，请搭配仓库 `adapter/qodercli-shim.sh`（可移植 ACP/CLI 垫片）使用，详见 `docs-minimax/`。

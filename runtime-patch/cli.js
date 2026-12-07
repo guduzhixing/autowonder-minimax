@@ -46,25 +46,74 @@ function safeChmod(filePath, mode) {
 
 // ─── Helpers ─────────────────────────────────────────────────────────
 
+// [autowonder-minimax patch #2] Configurable allowed provider list via
+// AW_ALLOWED_PROVIDERS (comma-separated, default: qoder,qodercn,claude,codex,opencode).
+const DEFAULT_ALLOWED_PROVIDERS = Object.freeze([
+  "qoder",
+  "qodercn",
+  "claude",
+  "codex",
+  "opencode",
+]);
+const AUTO_DETECT_CANDIDATES = Object.freeze(["claude", "codex", "opencode"]);
+
+function parseAllowedProviders(raw = process.env.AW_ALLOWED_PROVIDERS) {
+  const tokens = typeof raw === "string" && raw.trim()
+    ? raw.split(",")
+    : DEFAULT_ALLOWED_PROVIDERS;
+  const allowed = new Set();
+  for (const token of tokens) {
+    const normalized = String(token).trim().toLowerCase();
+    if (normalized) allowed.add(normalized);
+  }
+  return allowed;
+}
+
+function formatAllowedProviders(allowed = parseAllowedProviders()) {
+  const ordered = ["qoder", "qodercn"];
+  for (const candidate of allowed) {
+    if (!ordered.includes(candidate)) ordered.push(candidate);
+  }
+  return ordered;
+}
+
+function isSupportedProvider(provider, allowed = parseAllowedProviders()) {
+  if (typeof provider !== "string") return false;
+  const normalized = provider.trim();
+  if (!normalized) return false;
+  return isQoderFamilyProvider(normalized) || allowed.has(normalized);
+}
+
 function detectProvider(windowsTools) {
+  const allowed = parseAllowedProviders();
   const providers = [];
   if (findQoderExecutable("qoder", windowsTools)) providers.push("qoder");
-  // [autowonder-minimax patch #1] Also detect the Claude Code CLI so the
-  // claude provider can be auto-detected; qoder stays first, so the previous
-  // default is unchanged on machines that have both.
-  if (findOnPath("claude")) providers.push("claude");
+  // [autowonder-minimax patch #1/#2] Probe allowed non-Qoder CLIs in priority
+  // order while keeping qoder first (qodercn remains explicit-only).
+  const candidates = [...AUTO_DETECT_CANDIDATES];
+  for (const extra of allowed) {
+    if (extra !== "qoder" && extra !== "qodercn" && !candidates.includes(extra)) {
+      candidates.push(extra);
+    }
+  }
+  for (const candidate of candidates) {
+    if (allowed.has(candidate) && findOnPath(candidate)) {
+      providers.push(candidate);
+    }
+  }
   return providers;
 }
 
-// The client launches the Qoder-family CLIs and — since
-// [autowonder-minimax patch #1] — the Claude Code CLI: the bundled daemon
-// already implements the claude provider (see the --settings handling in
-// cmdConnect). Every other provider is still rejected here before any
-// unsupported command can be spawned.
 function assertSupportedProvider(provider) {
-  if (isQoderFamilyProvider(provider) || provider === "claude") return provider;
+  const allowed = parseAllowedProviders();
+  if (isSupportedProvider(provider, allowed)) return provider.trim();
   const shown = provider ? `: ${provider}` : "";
-  error(`Unsupported provider${shown}. The AutoWonder client only launches the Qoder CLI (qodercli), Qoder CLI CN (qodercn) or Claude Code (claude) command; use --provider qoder, --provider qodercn or --provider claude`);
+  const supported = formatAllowedProviders(allowed);
+  const flagsHint = supported.map((p) => `--provider ${p}`).join(", ");
+  error(
+    `Unsupported provider${shown}. Allowed providers: ${supported.join(", ")} ` +
+    `(configurable via AW_ALLOWED_PROVIDERS; use ${flagsHint})`
+  );
   process.exit(1);
 }
 
@@ -406,7 +455,7 @@ async function cmdConnect(args) {
   }
 
   if (!flags["ws-url"] || !flags.token || !flags["executor-id"]) {
-    error("Usage: autowonder connect --ws-url <url> --token <token> --executor-id <id> [--provider qoder|qodercn|claude] [--workspace-root <path>]");
+    error("Usage: autowonder connect --ws-url <url> --token <token> --executor-id <id> [--provider qoder|qodercn|claude|codex|opencode] [--workspace-root <path>]");
     process.exit(1);
   }
   const requestedProvider = flags.provider;
@@ -418,7 +467,7 @@ async function cmdConnect(args) {
   const providers = detectProvider(windowsTools);
   const provider = requestedProvider || providers[0] || (windowsTools && "qoder");
   if (!provider) {
-    error(`No agent CLI detected. Install one of: qodercli, qodercn, claude`);
+    error(`No agent CLI detected. Install one of: qodercli, qodercn, claude, codex, opencode`);
     process.exit(1);
   }
   assertSupportedProvider(provider);
@@ -616,7 +665,7 @@ async function cmdStart(args) {
   const providers = detectProvider(windowsTools);
   const provider = flags.provider || providers[0] || (windowsTools && "qoder");
   if (!provider) {
-    error(`No agent CLI detected. Install one of: qodercli, qodercn, claude`);
+    error(`No agent CLI detected. Install one of: qodercli, qodercn, claude, codex, opencode`);
     process.exit(1);
   }
   assertSupportedProvider(provider);
@@ -1008,7 +1057,7 @@ function cmdHelp() {
   Usage:
     autowonder browser [start|install] [options]              Start the PRD browser MCP (Node.js 22+)
     autowonder connect --ws-url <url> --token <token> --executor-id <id>  Connect to server and run
-    autowonder start [--provider qoder|qodercn|claude]       Start daemon in background
+    autowonder start [--provider <name>]                     Start daemon in background
     autowonder stop                                          Stop background daemon
     autowonder status                                        Show daemon status
     autowonder dispatch <assignment.json>                    Submit a dispatch
@@ -1021,7 +1070,7 @@ function cmdHelp() {
                                                              Upload local requirement/design files to a scheduled task
 
   Options:
-    --provider <name>     Agent provider: qoder, qodercn, claude; other providers are rejected (default: auto-detect; qodercn must be explicit)
+    --provider <name>     Agent provider: qoder, qodercn, claude, codex, opencode (override via AW_ALLOWED_PROVIDERS; default: auto-detect; qodercn must be explicit)
     --max-tasks <n>       Max concurrent dispatches (default: 10)
     --addr <host:port>    Local API address (default: 127.0.0.1:34989)
     --ws-url <url>        Executor WebSocket endpoint
@@ -1150,7 +1199,51 @@ async function main() {
   }
 }
 
-main().catch((e) => {
-  error(e.message || String(e));
-  process.exit(1);
-});
+function validateProviderFlags(provider, flags) {
+  const hasProviderSettings = Boolean(flags.model || flags["reasoning-effort"]);
+  if (hasProviderSettings && provider !== "codex" && !isQoderFamilyProvider(provider)) {
+    return {
+      ok: false,
+      reason: "--model and --reasoning-effort are supported only for codex, qoder and qodercn",
+    };
+  }
+  if (flags["context-window"] && !isQoderFamilyProvider(provider)) {
+    return {
+      ok: false,
+      reason: "--context-window is supported only for qoder and qodercn",
+    };
+  }
+  if (isQoderFamilyProvider(provider) && !validateQoderOptions(flags)) {
+    return {
+      ok: false,
+      reason: "invalid Qoder options",
+    };
+  }
+  if (flags.settings && provider !== "claude") {
+    return {
+      ok: false,
+      reason: "--settings is supported only for claude",
+    };
+  }
+  return { ok: true, reason: null };
+}
+
+if (require.main === module) {
+  main().catch((e) => {
+    error(e.message || String(e));
+    process.exit(1);
+  });
+}
+
+module.exports = {
+  DEFAULT_ALLOWED_PROVIDERS,
+  AUTO_DETECT_CANDIDATES,
+  parseAllowedProviders,
+  formatAllowedProviders,
+  isSupportedProvider,
+  assertSupportedProvider,
+  detectProvider,
+  validateQoderOptions,
+  validateProviderFlags,
+  parseFlags,
+};
