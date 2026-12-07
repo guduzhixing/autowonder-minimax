@@ -114,6 +114,48 @@ class DaemonExecutorEnvironmentControllerTest {
         verify(resolver).resolve(8L, 101L);
     }
 
+    @Test
+    void mergesProviderModelEnvAndLetsAgentEnvVarsOverride() {
+        stubAuthentication("executor-token", true, 51L, 8L);
+        when(agentDao.findById(51L)).thenReturn(agent(51L, 8L, 101L));
+        when(resolver.resolve(8L, 101L)).thenReturn(Map.of(
+                "ANTHROPIC_BASE_URL", "https://override.example/anthropic",
+                "ANTHROPIC_AUTH_TOKEN", "secret-token"));
+        ExecutorModelEnvironmentResolver modelEnvResolver = mock(ExecutorModelEnvironmentResolver.class);
+        when(modelEnvResolver.resolveForExecutor(17L, 8L)).thenReturn(Map.of(
+                "ANTHROPIC_BASE_URL", "https://api.minimaxi.com/anthropic",
+                "ANTHROPIC_MODEL", "MiniMax-M2.7"));
+        controller.setExecutorModelEnvironmentResolver(modelEnvResolver);
+
+        ResponseEntity<?> response = controller.environmentVariables(17L, "Bearer executor-token");
+
+        assertEquals(200, response.getStatusCode().value());
+        assertEquals("no-store", response.getHeaders().getCacheControl());
+        assertEnvironmentVariables(response, Map.of(
+                "ANTHROPIC_BASE_URL", "https://override.example/anthropic",
+                "ANTHROPIC_MODEL", "MiniMax-M2.7",
+                "ANTHROPIC_AUTH_TOKEN", "secret-token"));
+    }
+
+    @Test
+    void returnsProviderModelEnvEvenWhenAgentHasNoOnlineVersion() {
+        stubAuthentication("executor-token", true, 51L, 8L);
+        when(agentDao.findById(51L)).thenReturn(agent(51L, 8L, null));
+        ExecutorModelEnvironmentResolver modelEnvResolver = mock(ExecutorModelEnvironmentResolver.class);
+        when(modelEnvResolver.resolveForExecutor(17L, 8L)).thenReturn(Map.of(
+                "OPENAI_BASE_URL", "https://api.minimaxi.com/v1",
+                "OPENAI_MODEL", "MiniMax-M2.7"));
+        controller.setExecutorModelEnvironmentResolver(modelEnvResolver);
+
+        ResponseEntity<?> response = controller.environmentVariables(17L, "Bearer executor-token");
+
+        assertEquals(200, response.getStatusCode().value());
+        assertEnvironmentVariables(response, Map.of(
+                "OPENAI_BASE_URL", "https://api.minimaxi.com/v1",
+                "OPENAI_MODEL", "MiniMax-M2.7"));
+        verifyNoInteractions(resolver);
+    }
+
     private void stubAuthentication(String token, boolean success, long agentId, long tenantId) {
         ExecutorWsAuthenticator.AuthResult result = mock(ExecutorWsAuthenticator.AuthResult.class);
         when(result.isSuccess()).thenReturn(success);

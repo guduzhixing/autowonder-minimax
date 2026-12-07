@@ -11,6 +11,8 @@ public class CliResult {
     private String extractedJson;
     private String cliSessionId;
     private String error;
+    private long inputTokens;
+    private long outputTokens;
 
     public boolean isSuccess() {
         return exitCode == 0;

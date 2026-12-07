@@ -33,6 +33,13 @@ public final class SystemLabelKeys {
 
     public static final String ENV_PRESET_QODER = "envPreset.qoder";
     public static final String ENV_PRESET_QODER_CN = "envPreset.qodercn";
+    public static final String ENV_PRESET_MINIMAX_API_KEY = "envPreset.minimaxApiKey";
+    public static final String ENV_PRESET_ANTHROPIC_AUTH_TOKEN = "envPreset.anthropicAuthToken";
+    public static final String ENV_PRESET_ANTHROPIC_API_KEY = "envPreset.anthropicApiKey";
+    public static final String ENV_PRESET_ANTHROPIC_BASE_URL = "envPreset.anthropicBaseUrl";
+    public static final String ENV_PRESET_ANTHROPIC_MODEL = "envPreset.anthropicModel";
+    public static final String ENV_PRESET_OPENAI_API_KEY = "envPreset.openaiApiKey";
+    public static final String ENV_PRESET_OPENAI_BASE_URL = "envPreset.openaiBaseUrl";
 
     private static final Set<String> REGISTERED = Set.of(
             STATUS_TEMPLATE_REQ, STATUS_TEMPLATE_TASK, STATUS_TEMPLATE_BUG,
@@ -42,7 +49,10 @@ public final class SystemLabelKeys {
             STATUS_NODE_BUG_OPEN, STATUS_NODE_BUG_FIXING, STATUS_NODE_BUG_VERIFYING,
             STATUS_NODE_BUG_CLOSED,
             STATUS_TRANSITION_FORWARD, STATUS_TRANSITION_CANCEL,
-            ENV_PRESET_QODER, ENV_PRESET_QODER_CN);
+            ENV_PRESET_QODER, ENV_PRESET_QODER_CN,
+            ENV_PRESET_MINIMAX_API_KEY, ENV_PRESET_ANTHROPIC_AUTH_TOKEN, ENV_PRESET_ANTHROPIC_API_KEY,
+            ENV_PRESET_ANTHROPIC_BASE_URL, ENV_PRESET_ANTHROPIC_MODEL,
+            ENV_PRESET_OPENAI_API_KEY, ENV_PRESET_OPENAI_BASE_URL);
 
     private SystemLabelKeys() {
     }

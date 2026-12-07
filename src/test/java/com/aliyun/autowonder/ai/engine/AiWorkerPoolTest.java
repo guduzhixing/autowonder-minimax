@@ -10,6 +10,8 @@ import com.aliyun.autowonder.ai.AiSessionDao;
 import com.aliyun.autowonder.ai.adapter.AgentConfigGenAdapter;
 import com.aliyun.autowonder.ai.adapter.SceneAdapter;
 import com.aliyun.autowonder.ai.adapter.SceneRegistry;
+import com.aliyun.autowonder.ai.provider.PlatformAiSettings;
+import com.aliyun.autowonder.ai.provider.PlatformAiSettingsResolver;
 import com.aliyun.autowonder.aiusage.AiUsageService;
 import com.aliyun.autowonder.redis.RedisManager;
 import com.aliyun.autowonder.repo.RepoDao;
@@ -424,5 +426,41 @@ class AiWorkerPoolTest {
         verify(messageDao).insert(argThat(msg ->
                 msg.getSessionId() == 5L && AiConstants.Role.AI.equals(msg.getRole())
                         && "好的，5人Web团队".equals(msg.getContent())));
+    }
+
+    @Test
+    void executeSessionUsesPlatformAiSettingsResolverAndRecordsRealTokenUsage() {
+        AiSessionDO session = new AiSessionDO();
+        session.setId(9L);
+        session.setTenantId(100L);
+        session.setScene(AiConstants.Scene.SDLC_GEN);
+        session.setVersion(0);
+
+        SceneAdapter adapter = mock(SceneAdapter.class);
+        when(sceneRegistry.get(AiConstants.Scene.SDLC_GEN)).thenReturn(adapter);
+        when(adapter.buildSystemPrompt(session)).thenReturn("sys");
+        when(adapter.buildUserPrompt(session, null)).thenReturn("prompt");
+
+        PlatformAiSettingsResolver settingsResolver = mock(PlatformAiSettingsResolver.class);
+        PlatformAiSettings settings = new PlatformAiSettings(
+                "minimax_cn", "anthropic", "https://api.minimaxi.com/anthropic", "MiniMax-M2.7",
+                "auth_token", "sk-cp-test", 420);
+        when(settingsResolver.resolve(100L)).thenReturn(settings);
+        workerPool.setPlatformAiSettingsResolver(settingsResolver);
+
+        CliResult cliResult = new CliResult();
+        cliResult.setExitCode(0);
+        cliResult.setFullText("done");
+        cliResult.setInputTokens(1234L);
+        cliResult.setOutputTokens(567L);
+        when(cliExecutor.execute(anyString(), any(), anyString(), any(), anyString(), any(), eq(settings)))
+                .thenReturn(cliResult);
+        when(sessionDao.updateRunning(eq(9L), eq(100L), eq("node-1"), any(), eq(0))).thenReturn(1);
+        when(messageDao.maxSeq(9L)).thenReturn(0);
+
+        workerPool.executeSession(session, null);
+
+        verify(cliExecutor).execute(eq("prompt"), any(), anyString(), eq(""), startsWith("sys"), any(), eq(settings));
+        verify(aiUsageService).recordUsage(100L, AiConstants.Scene.SDLC_GEN, 1234L, 567L);
     }
 }

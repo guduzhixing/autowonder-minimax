@@ -21,12 +21,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class ExecutorProviderDescriptorTest {
 
     @Test
-    void registryOffersFourCreatableKindsWithClaudeCodeFirst() {
-        assertEquals(List.of("CLAUDE_CODE", "QODER_CLI", "QODER_CN_CLI", "CODEX_CLI"),
+    void registryOffersFiveCreatableKindsWithClaudeCodeFirst() {
+        assertEquals(List.of("CLAUDE_CODE", "QODER_CLI", "QODER_CN_CLI", "CODEX_CLI", "OPENCODE"),
                 ExecutorProviderDescriptor.creatableKinds().stream().map(ExecutorProviderDescriptor::clientKind).toList());
-        // CURSOR_CLI stays registered for historical rows but is never creatable.
-        assertEquals(List.of("CLAUDE_CODE", "QODER_CLI", "QODER_CN_CLI", "CODEX_CLI", "CURSOR_CLI"),
+        // GEMINI_CLI and CURSOR_CLI stay registered for non-creatable/historical rows.
+        assertEquals(List.of("CLAUDE_CODE", "QODER_CLI", "QODER_CN_CLI", "CODEX_CLI", "OPENCODE",
+                        "GEMINI_CLI", "CURSOR_CLI"),
                 ExecutorProviderDescriptor.all().stream().map(ExecutorProviderDescriptor::clientKind).toList());
+        assertFalse(ExecutorProviderDescriptor.forClientKind("GEMINI_CLI").creatable());
         assertFalse(ExecutorProviderDescriptor.forClientKind("CURSOR_CLI").creatable());
     }
 
@@ -75,14 +77,28 @@ class ExecutorProviderDescriptorTest {
     }
 
     @Test
-    void minimaxBackedFamiliesNeverOfferReasoningEffortNone() {
-        for (String clientKind : List.of("CLAUDE_CODE", "CODEX_CLI")) {
+    void freeformProviderConfigurableFamiliesMatchContract() {
+        for (String clientKind : List.of("CLAUDE_CODE", "CODEX_CLI", "OPENCODE")) {
             ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forClientKind(clientKind);
-            assertEquals(ModelSource.STATIC, descriptor.modelSource(), clientKind);
+            assertEquals(ModelSource.FREEFORM, descriptor.modelSource(), clientKind);
+            assertTrue(descriptor.supportsModelProvider(), clientKind);
+            assertTrue(descriptor.persistsModel(), clientKind);
+            assertTrue(descriptor.allowsCustomModel(), clientKind);
+            assertEquals("minimax_cn", descriptor.defaultModelProvider(), clientKind);
             assertFalse(descriptor.reasoningEfforts().contains("none"), clientKind);
             assertEquals("MiniMax-M4", descriptor.defaultModel(), clientKind);
+            assertEquals("MiniMax-M4", descriptor.defaultCreateModel(), clientKind);
             assertEquals("1000000", descriptor.defaultContextWindow(), clientKind);
         }
+        assertEquals("anthropic", ExecutorProviderDescriptor.forClientKind("CLAUDE_CODE").defaultWireProtocol());
+        assertEquals("openai", ExecutorProviderDescriptor.forClientKind("CODEX_CLI").defaultWireProtocol());
+        assertEquals("openai", ExecutorProviderDescriptor.forClientKind("OPENCODE").defaultWireProtocol());
+        ExecutorProviderDescriptor gemini = ExecutorProviderDescriptor.forClientKind("GEMINI_CLI");
+        assertTrue(gemini.supportsModelProvider());
+        assertEquals("custom", gemini.defaultModelProvider());
+        assertEquals("openai", gemini.defaultWireProtocol());
+        assertFalse(ExecutorProviderDescriptor.forClientKind("QODER_CLI").supportsModelProvider());
+        assertFalse(ExecutorProviderDescriptor.forClientKind("CURSOR_CLI").supportsModelProvider());
         assertTrue(ExecutorProviderDescriptor.forClientKind("QODER_CLI").reasoningEfforts().contains("none"));
     }
 
@@ -110,9 +126,9 @@ class ExecutorProviderDescriptorTest {
                 () -> descriptor.contextWindows().add("1"));
         assertThrows(UnsupportedOperationException.class,
                 () -> ExecutorProviderDescriptor.all().clear());
-        // staticModelOptions hands out fresh copies, so mutating one never poisons the registry.
-        descriptor.staticModelOptions().get(0).setLabel("poison");
-        assertEquals("MiniMax-M4", descriptor.staticModelOptions().get(0).getLabel());
+        // suggestedModelOptions hands out fresh copies, so mutating one never poisons the preset.
+        descriptor.suggestedModelOptions().get(0).setLabel("poison");
+        assertEquals("MiniMax-M4", descriptor.suggestedModelOptions().get(0).getLabel());
     }
 
     @Test

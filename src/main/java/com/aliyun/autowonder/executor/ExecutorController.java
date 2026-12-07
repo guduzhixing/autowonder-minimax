@@ -1,15 +1,19 @@
 package com.aliyun.autowonder.executor;
 
+import com.aliyun.autowonder.ai.provider.ModelProviderPreset;
 import com.aliyun.autowonder.common.error.BizException;
 import com.aliyun.autowonder.common.error.ErrorCode;
 import com.aliyun.autowonder.common.result.Result;
 import com.aliyun.autowonder.context.AutoWonderContext;
 import com.aliyun.autowonder.executor.dto.CreateExecutorRequest;
+import com.aliyun.autowonder.executor.dto.ExecutorClientKindVO;
 import com.aliyun.autowonder.executor.dto.ExecutorLaunchCommandRequest;
 import com.aliyun.autowonder.executor.dto.ExecutorLaunchCommandVO;
 import com.aliyun.autowonder.executor.dto.ExecutorLaunchConfigVO;
+import com.aliyun.autowonder.executor.dto.ExecutorLaunchOptionsVO;
 import com.aliyun.autowonder.executor.dto.ExecutorVO;
 import com.aliyun.autowonder.executor.dto.IssuedExecutorVO;
+import com.aliyun.autowonder.executor.dto.ModelProviderPresetVO;
 import com.aliyun.autowonder.executor.dto.ProviderModelCatalogVO;
 import com.aliyun.autowonder.executor.dto.ExecutorUpdateAllResultVO;
 import com.aliyun.autowonder.executor.dto.ExecutorUpdateVO;
@@ -32,6 +36,12 @@ public class ExecutorController {
     private ExecutorUpdateService updateService;
     @org.springframework.beans.factory.annotation.Autowired
     public void setUpdateService(ExecutorUpdateService service) { this.updateService = service; }
+
+    private ExecutorLaunchOptionsService executorLaunchOptionsService;
+    @org.springframework.beans.factory.annotation.Autowired(required = false)
+    public void setExecutorLaunchOptionsService(ExecutorLaunchOptionsService service) {
+        this.executorLaunchOptionsService = service;
+    }
 
     @PostMapping("/executors/{id}/restart")
     @RequireWorkspaceAccess(value = WorkspaceAccessLevel.READ_WRITE, action = "重启执行器", actionKey = "access.action.restart_an_executor")
@@ -98,6 +108,31 @@ public class ExecutorController {
     @GetMapping("/executor-model-catalogs/{provider}")
     public Result<ProviderModelCatalogVO> getModelCatalog(@PathVariable String provider) {
         return Result.ok(providerModelCatalogService.read(currentWorkspaceId(), provider));
+    }
+
+    @GetMapping("/executors/launch-options")
+    public Result<ExecutorLaunchOptionsVO> getLaunchOptions(
+            @RequestParam(value = "clientKind", required = false) String clientKind) {
+        if (executorLaunchOptionsService == null) {
+            throw BizException.keyed(ErrorCode.SYSTEM_ERROR, "executor.capabilities_unavailable",
+                    null, "执行器能力不可用");
+        }
+        return Result.ok(executorLaunchOptionsService.launchOptions(
+                currentWorkspaceId(), clientKind, ErrorCode.EXECUTOR_CLIENT_KIND_INVALID));
+    }
+
+    @GetMapping("/model-providers")
+    public Result<List<ModelProviderPresetVO>> listModelProviders() {
+        currentWorkspaceId();
+        return Result.ok(ModelProviderPreset.allVOs());
+    }
+
+    @GetMapping("/executor-client-kinds")
+    public Result<List<ExecutorClientKindVO>> listExecutorClientKinds() {
+        currentWorkspaceId();
+        return Result.ok(executorLaunchOptionsService != null
+                ? executorLaunchOptionsService.listClientKinds()
+                : ExecutorLaunchOptionsService.defaultClientKinds());
     }
 
     @GetMapping("/executors/{id}/token")

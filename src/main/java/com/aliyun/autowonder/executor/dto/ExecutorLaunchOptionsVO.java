@@ -30,4 +30,12 @@ public class ExecutorLaunchOptionsVO {
     private String defaultMemoryMode;
     /** When the live provider model catalog was last refreshed; null while only the fallback list is known. */
     private Date modelCatalogLastSuccessfulAt;
+    private String modelSource;
+    private boolean allowCustomModel;
+    private LaunchArgPolicyVO launchArgPolicy;
+    private boolean persistsModel;
+    private boolean supportsModelProvider;
+    private String defaultWireProtocol;
+    private String defaultModelProvider;
+    private List<ModelProviderPresetVO> modelProviders;
 }

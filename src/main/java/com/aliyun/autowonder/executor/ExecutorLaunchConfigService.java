@@ -1,5 +1,6 @@
 package com.aliyun.autowonder.executor;
 
+import com.aliyun.autowonder.ai.provider.ModelProviderPreset;
 import com.aliyun.autowonder.common.error.BizException;
 import com.aliyun.autowonder.common.error.ErrorCode;
 import com.aliyun.autowonder.executor.dto.CreateExecutorRequest;
@@ -15,6 +16,8 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 
 import java.util.List;
+import java.util.Locale;
+import java.util.Objects;
 
 /**
  * Server-side persistence for the executor launch config, the single source of truth the page's 启动命令 dialog, the
@@ -38,6 +41,10 @@ public class ExecutorLaunchConfigService {
     public ExecutorLaunchConfigService(ExecutorDao executorDao, ExecutorLaunchOptionsService options) {
         this.executorDao = executorDao;
         this.options = options;
+    }
+
+    ExecutorLaunchOptionsService optionsService() {
+        return options;
     }
 
     /**
@@ -104,9 +111,31 @@ public class ExecutorLaunchConfigService {
     private LaunchConfig resolveUpdatedConfig(long tenantId, ExecutorDO executor,
             UpdateExecutorLaunchConfigRequest req, String clientKind) {
         LaunchConfig previous = parse(executor.getLaunchConfig());
-        LaunchConfig stored = resolve(tenantId, clientKind,
-                req.getMemoryMode(), req.getModel(),
-                req.getReasoningEffort(), req.getContextWindow(), true);
+        String provider = ExecutorLaunchOptionsService.resolveProvider(clientKind);
+        ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forProvider(provider);
+        ExecutorProviderDescriptor.LaunchArgPolicy policy = descriptor == null
+                ? ExecutorProviderDescriptor.LaunchArgPolicy.NONE : descriptor.launchArgPolicy();
+        boolean persistsModel = descriptor != null && descriptor.persistsModel();
+
+        LaunchConfig stored = new LaunchConfig();
+        stored.memoryMode = options.resolveMemoryMode(req.getMemoryMode());
+        if (persistsModel) {
+            if (descriptor.supportsModelProvider()) {
+                resolveProviderBindingForUpdate(descriptor, previous, req, stored);
+            }
+            resolveModelForUpdate(tenantId, provider, descriptor, policy, previous, req, stored);
+            if (policy.reasoningEffort()) {
+                stored.reasoningEffort = options.resolveReasoningEffort(stored.model, req.getReasoningEffort());
+                if (!descriptor.reasoningEfforts().contains(stored.reasoningEffort)) {
+                    throw BizException.keyed(ErrorCode.PARAM_INVALID, "executor.option.only_supported",
+                            new Object[]{"reasoningEffort", String.join("/", descriptor.reasoningEfforts())},
+                            "reasoningEffort 仅支持 " + String.join("/", descriptor.reasoningEfforts()));
+                }
+            }
+            if (policy.contextWindow()) {
+                stored.contextWindow = options.resolveContextWindow(req.getContextWindow());
+            }
+        }
         stored.maxConcurrentDispatches = resolveMaxConcurrentDispatches(req.getMaxConcurrentDispatches() != null
                 ? req.getMaxConcurrentDispatches() : previous.maxConcurrentDispatches);
         stored.modelUpgradePolicy = req.getModelUpgradePolicy() == null
@@ -157,7 +186,7 @@ public class ExecutorLaunchConfigService {
      * save, because a config saved without a kind still cannot produce a command; a typed executor asked for a
      * different kind is refused instead of silently rewritten.
      */
-    private static String resolveRecoveryClientKind(String currentKind, String requestedKind) {
+    private String resolveRecoveryClientKind(String currentKind, String requestedKind) {
         if (isNotBlank(currentKind)) {
             if (isNotBlank(requestedKind) && !currentKind.trim().equalsIgnoreCase(requestedKind.trim())) {
                 throw BizException.keyed(ErrorCode.PARAM_INVALID, "executor.config.client_kind_immutable",
@@ -170,7 +199,7 @@ public class ExecutorLaunchConfigService {
                     "该执行器缺少客户端类型，请在保存启动配置时选择客户端类型");
         }
         String canonical = ExecutorLaunchOptionsService.canonicalClientKind(requestedKind);
-        if (!ExecutorLaunchOptionsService.isCreatableClientKind(canonical)) {
+        if (!options.isEffectiveCreatableClientKind(canonical)) {
             throw new BizException(ErrorCode.EXECUTOR_CLIENT_KIND_INVALID);
         }
         return canonical;
@@ -182,15 +211,61 @@ public class ExecutorLaunchConfigService {
      * explicitly passed model the catalog no longer offers is rejected rather than silently replaced.
      */
     public LaunchConfig resolveForCreate(long tenantId, CreateExecutorRequest req) {
-        boolean explicitModel = req != null && isNotBlank(req.getModel());
-        // An omitted model takes the same catalog-derived default the create dialog pre-fills; an explicitly passed
-        // one must still be offered, so a dead id is never persisted behind the operator's back.
-        LaunchConfig config = resolve(tenantId, req == null ? null : req.getClientKind(),
-                req == null ? null : req.getMemoryMode(),
-                explicitModel ? req.getModel() : null,
-                req == null ? null : req.getReasoningEffort(),
-                req == null ? null : req.getContextWindow(),
-                explicitModel);
+        String clientKind = req == null ? null : req.getClientKind();
+        String provider = ExecutorLaunchOptionsService.resolveProvider(clientKind);
+        ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forProvider(provider);
+        ExecutorProviderDescriptor.LaunchArgPolicy policy = descriptor == null
+                ? ExecutorProviderDescriptor.LaunchArgPolicy.NONE : descriptor.launchArgPolicy();
+        boolean persistsModel = descriptor != null && descriptor.persistsModel();
+
+        LaunchConfig config = new LaunchConfig();
+        config.memoryMode = options.resolveMemoryMode(req == null ? null : req.getMemoryMode());
+        if (persistsModel) {
+            ModelProviderPreset preset = null;
+            if (descriptor.supportsModelProvider()) {
+                preset = resolveProviderBindingForCreate(descriptor, req, config);
+            }
+            String requestedModel = req == null ? null : trimOrNull(req.getModel());
+            if (descriptor.modelSource() == ExecutorProviderDescriptor.ModelSource.FREEFORM) {
+                if (isNotBlank(requestedModel)) {
+                    if (!ModelProviderPreset.isValidModelId(requestedModel)) {
+                        throw new BizException(ErrorCode.EXECUTOR_LAUNCH_CONFIG_MODEL_INVALID);
+                    }
+                    config.model = requestedModel;
+                } else {
+                    config.model = (preset != null && preset.defaultModel() != null)
+                            ? preset.defaultModel() : descriptor.defaultModel();
+                }
+            } else if (descriptor.modelSource() == ExecutorProviderDescriptor.ModelSource.STATIC) {
+                if (isNotBlank(requestedModel) && modelIds(tenantId, provider).contains(requestedModel)) {
+                    config.model = requestedModel;
+                } else if (isNotBlank(requestedModel)) {
+                    throw new BizException(ErrorCode.EXECUTOR_LAUNCH_CONFIG_MODEL_INVALID);
+                } else {
+                    config.model = descriptor.defaultModel();
+                }
+            } else {
+                if (isNotBlank(requestedModel) && modelIds(tenantId, provider).contains(requestedModel)) {
+                    config.model = requestedModel;
+                } else if (isNotBlank(requestedModel)) {
+                    throw new BizException(ErrorCode.EXECUTOR_LAUNCH_CONFIG_MODEL_INVALID);
+                } else {
+                    config.model = ExecutorLaunchOptionsService.chooseModel(options.models(tenantId, provider), null);
+                }
+            }
+            if (policy.reasoningEffort()) {
+                config.reasoningEffort = options.resolveReasoningEffort(config.model,
+                        req == null ? null : req.getReasoningEffort());
+                if (!descriptor.reasoningEfforts().contains(config.reasoningEffort)) {
+                    throw BizException.keyed(ErrorCode.PARAM_INVALID, "executor.option.only_supported",
+                            new Object[]{"reasoningEffort", String.join("/", descriptor.reasoningEfforts())},
+                            "reasoningEffort 仅支持 " + String.join("/", descriptor.reasoningEfforts()));
+                }
+            }
+            if (policy.contextWindow()) {
+                config.contextWindow = options.resolveContextWindow(req == null ? null : req.getContextWindow());
+            }
+        }
         config.maxConcurrentDispatches = resolveMaxConcurrentDispatches(req == null ? null : req.getMaxConcurrentDispatches());
         return config;
     }
@@ -222,7 +297,6 @@ public class ExecutorLaunchConfigService {
         ExecutorProviderDescriptor.LaunchArgPolicy policy = descriptor == null
                 ? ExecutorProviderDescriptor.LaunchArgPolicy.NONE : descriptor.launchArgPolicy();
         if (!policy.sendsModelSettings()) {
-            stored.model = null;
             stored.reasoningEffort = null;
             stored.contextWindow = null;
             return stored;
@@ -232,9 +306,15 @@ public class ExecutorLaunchConfigService {
                 || (policy.contextWindow() && !isNotBlank(stored.contextWindow))) {
             throw incomplete();
         }
-        if (policy.model() && !modelIds(tenantId, provider).contains(stored.model)) {
-            throw BizException.keyed(ErrorCode.EXECUTOR_LAUNCH_CONFIG_MODEL_INVALID, "executor.config.saved_model_unavailable",
-                    new Object[]{stored.model}, "已保存的模型 " + stored.model + " 已不可用，请重新选择并保存启动配置");
+        if (policy.model()) {
+            if (descriptor != null && descriptor.modelSource() == ExecutorProviderDescriptor.ModelSource.FREEFORM) {
+                if (!ModelProviderPreset.isValidModelId(stored.model)) {
+                    throw new BizException(ErrorCode.EXECUTOR_LAUNCH_CONFIG_MODEL_INVALID);
+                }
+            } else if (!modelIds(tenantId, provider).contains(stored.model)) {
+                throw BizException.keyed(ErrorCode.EXECUTOR_LAUNCH_CONFIG_MODEL_INVALID, "executor.config.saved_model_unavailable",
+                        new Object[]{stored.model}, "已保存的模型 " + stored.model + " 已不可用，请重新选择并保存启动配置");
+            }
         }
         if (!policy.contextWindow()) {
             stored.contextWindow = null;
@@ -250,41 +330,195 @@ public class ExecutorLaunchConfigService {
         }
     }
 
-    /**
-     * Shared create/update validation. {@code requireKnownModel} rejects a model id the catalog does not offer; when
-     * it is false the caller is asking for a default and the id is demoted to a usable one instead.
-     */
-    private LaunchConfig resolve(long tenantId, String clientKind, String memoryMode, String model,
-            String reasoningEffort, String contextWindow, boolean requireKnownModel) {
-        String provider = ExecutorLaunchOptionsService.resolveProvider(clientKind);
-        LaunchConfig config = new LaunchConfig();
-        config.memoryMode = options.resolveMemoryMode(memoryMode);
-        ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forProvider(provider);
-        ExecutorProviderDescriptor.LaunchArgPolicy policy = descriptor == null
-                ? ExecutorProviderDescriptor.LaunchArgPolicy.NONE : descriptor.launchArgPolicy();
-        if (!policy.sendsModelSettings()) {
-            return config;
-        }
-        String requested = model == null ? null : model.trim();
-        if (isNotBlank(requested) && modelIds(tenantId, provider).contains(requested)) {
-            config.model = requested;
-        } else if (requireKnownModel || isNotBlank(requested)) {
-            throw new BizException(ErrorCode.EXECUTOR_LAUNCH_CONFIG_MODEL_INVALID);
-        } else if (descriptor.modelSource() == ExecutorProviderDescriptor.ModelSource.STATIC) {
-            config.model = descriptor.defaultModel();
+    private ModelProviderPreset resolveProviderBindingForCreate(ExecutorProviderDescriptor descriptor,
+            CreateExecutorRequest req, LaunchConfig config) {
+        String requestedProvider = req == null ? null : req.getModelProvider();
+        String providerId;
+        if (requestedProvider == null || requestedProvider.isBlank()) {
+            providerId = descriptor.defaultModelProvider();
         } else {
-            config.model = ExecutorLaunchOptionsService.chooseModel(options.models(tenantId, provider), requested);
+            providerId = requestedProvider.trim().toLowerCase(Locale.ROOT);
         }
-        config.reasoningEffort = options.resolveReasoningEffort(config.model, reasoningEffort);
-        if (descriptor != null && !descriptor.reasoningEfforts().contains(config.reasoningEffort)) {
-            throw BizException.keyed(ErrorCode.PARAM_INVALID, "executor.option.only_supported",
-                    new Object[]{"reasoningEffort", String.join("/", descriptor.reasoningEfforts())},
-                    "reasoningEffort 仅支持 " + String.join("/", descriptor.reasoningEfforts()));
+        ModelProviderPreset preset = ModelProviderPreset.forId(providerId);
+        if (preset == null) {
+            throw invalidModelProvider(requestedProvider);
         }
-        if (policy.contextWindow()) {
-            config.contextWindow = options.resolveContextWindow(contextWindow);
+        config.modelProvider = preset.id();
+
+        String requestedProtocol = req == null ? null : req.getModelWireProtocol();
+        if (isNotBlank(requestedProtocol)) {
+            String proto = requestedProtocol.trim().toLowerCase(Locale.ROOT);
+            if (!preset.supportsWireProtocol(proto)) {
+                throw invalidWireProtocol(preset);
+            }
+            config.modelWireProtocol = proto;
+        } else if (descriptor.defaultWireProtocol() != null
+                && preset.supportsWireProtocol(descriptor.defaultWireProtocol())) {
+            config.modelWireProtocol = descriptor.defaultWireProtocol();
+        } else {
+            config.modelWireProtocol = preset.defaultWireProtocol();
         }
-        return config;
+
+        String requestedBaseUrl = req == null ? null : req.getModelBaseUrl();
+        if (preset == ModelProviderPreset.CUSTOM) {
+            if (!isNotBlank(requestedBaseUrl) || !ModelProviderPreset.isValidHttpUrl(requestedBaseUrl)) {
+                throw invalidModelBaseUrl();
+            }
+            config.modelBaseUrl = requestedBaseUrl.trim();
+        } else if (isNotBlank(requestedBaseUrl)) {
+            if (!ModelProviderPreset.isValidHttpUrl(requestedBaseUrl)) {
+                throw invalidModelBaseUrl();
+            }
+            config.modelBaseUrl = requestedBaseUrl.trim();
+        }
+
+        config.injectModelEnv = (req == null || req.getInjectModelEnv() == null)
+                ? Boolean.TRUE : req.getInjectModelEnv();
+        return preset;
+    }
+
+    private void resolveProviderBindingForUpdate(ExecutorProviderDescriptor descriptor, LaunchConfig previous,
+            UpdateExecutorLaunchConfigRequest req, LaunchConfig stored) {
+        boolean omitProviderFields = req.getModelProvider() == null
+                && req.getModelWireProtocol() == null
+                && req.getModelBaseUrl() == null
+                && req.getInjectModelEnv() == null;
+        if (omitProviderFields) {
+            stored.modelProvider = previous.modelProvider;
+            stored.modelWireProtocol = previous.modelWireProtocol;
+            stored.modelBaseUrl = previous.modelBaseUrl;
+            stored.injectModelEnv = previous.injectModelEnv;
+            return;
+        }
+
+        String targetProvider;
+        if (req.getModelProvider() != null) {
+            if (req.getModelProvider().isBlank()) {
+                throw invalidModelProvider(req.getModelProvider());
+            }
+            targetProvider = req.getModelProvider().trim().toLowerCase(Locale.ROOT);
+        } else {
+            targetProvider = isNotBlank(previous.modelProvider)
+                    ? previous.modelProvider : descriptor.defaultModelProvider();
+        }
+        ModelProviderPreset preset = ModelProviderPreset.forId(targetProvider);
+        if (preset == null) {
+            throw invalidModelProvider(req.getModelProvider());
+        }
+        stored.modelProvider = preset.id();
+        boolean providerChanged = req.getModelProvider() != null
+                && !Objects.equals(stored.modelProvider, previous.modelProvider);
+
+        if (req.getModelWireProtocol() != null) {
+            String proto = req.getModelWireProtocol().trim().toLowerCase(Locale.ROOT);
+            if (!preset.supportsWireProtocol(proto)) {
+                throw invalidWireProtocol(preset);
+            }
+            stored.modelWireProtocol = proto;
+        } else if (!providerChanged && isNotBlank(previous.modelWireProtocol)
+                && preset.supportsWireProtocol(previous.modelWireProtocol)) {
+            stored.modelWireProtocol = previous.modelWireProtocol;
+        } else if (descriptor.defaultWireProtocol() != null
+                && preset.supportsWireProtocol(descriptor.defaultWireProtocol())) {
+            stored.modelWireProtocol = descriptor.defaultWireProtocol();
+        } else {
+            stored.modelWireProtocol = preset.defaultWireProtocol();
+        }
+
+        if (req.getModelBaseUrl() != null) {
+            if (req.getModelBaseUrl().isBlank()) {
+                if (preset == ModelProviderPreset.CUSTOM) {
+                    throw invalidModelBaseUrl();
+                }
+                stored.modelBaseUrl = null;
+            } else {
+                if (!ModelProviderPreset.isValidHttpUrl(req.getModelBaseUrl())) {
+                    throw invalidModelBaseUrl();
+                }
+                stored.modelBaseUrl = req.getModelBaseUrl().trim();
+            }
+        } else if (providerChanged) {
+            if (preset == ModelProviderPreset.CUSTOM) {
+                throw invalidModelBaseUrl();
+            }
+            stored.modelBaseUrl = null;
+        } else {
+            if (preset == ModelProviderPreset.CUSTOM && !ModelProviderPreset.isValidHttpUrl(previous.modelBaseUrl)) {
+                throw invalidModelBaseUrl();
+            }
+            stored.modelBaseUrl = previous.modelBaseUrl;
+        }
+
+        stored.injectModelEnv = req.getInjectModelEnv() != null
+                ? req.getInjectModelEnv()
+                : (previous.injectModelEnv != null ? previous.injectModelEnv : Boolean.TRUE);
+    }
+
+    private void resolveModelForUpdate(long tenantId, String provider, ExecutorProviderDescriptor descriptor,
+            ExecutorProviderDescriptor.LaunchArgPolicy policy, LaunchConfig previous,
+            UpdateExecutorLaunchConfigRequest req, LaunchConfig stored) {
+        String requested = trimOrNull(req.getModel());
+        if (descriptor.modelSource() == ExecutorProviderDescriptor.ModelSource.FREEFORM) {
+            if (isNotBlank(requested)) {
+                if (!ModelProviderPreset.isValidModelId(requested)) {
+                    throw new BizException(ErrorCode.EXECUTOR_LAUNCH_CONFIG_MODEL_INVALID);
+                }
+                stored.model = requested;
+            } else if (!policy.model()) {
+                if (req.getModel() != null) {
+                    stored.model = null;
+                } else if (isNotBlank(previous.model)) {
+                    stored.model = previous.model;
+                } else {
+                    boolean omitProviderFields = req.getModelProvider() == null
+                            && req.getModelWireProtocol() == null
+                            && req.getModelBaseUrl() == null
+                            && req.getInjectModelEnv() == null;
+                    if (!omitProviderFields) {
+                        ModelProviderPreset preset = ModelProviderPreset.forId(stored.modelProvider);
+                        stored.model = (preset != null && preset.defaultModel() != null)
+                                ? preset.defaultModel() : descriptor.defaultModel();
+                    }
+                }
+            } else {
+                if (req.getModel() != null) {
+                    throw new BizException(ErrorCode.EXECUTOR_LAUNCH_CONFIG_MODEL_INVALID);
+                }
+                if (isNotBlank(previous.model)) {
+                    stored.model = previous.model;
+                } else {
+                    ModelProviderPreset preset = ModelProviderPreset.forId(stored.modelProvider);
+                    stored.model = (preset != null && preset.defaultModel() != null)
+                            ? preset.defaultModel() : descriptor.defaultModel();
+                }
+            }
+            return;
+        }
+        if (isNotBlank(requested) && modelIds(tenantId, provider).contains(requested)) {
+            stored.model = requested;
+        } else {
+            throw new BizException(ErrorCode.EXECUTOR_LAUNCH_CONFIG_MODEL_INVALID);
+        }
+    }
+
+    private static BizException invalidModelProvider(String value) {
+        return BizException.keyed(ErrorCode.PARAM_INVALID, "executor.config.model_provider_invalid",
+                new Object[]{value == null ? "" : value}, "不支持的模型提供商：" + value);
+    }
+
+    private static BizException invalidWireProtocol(ModelProviderPreset preset) {
+        return BizException.keyed(ErrorCode.PARAM_INVALID, "executor.option.only_supported",
+                new Object[]{"modelWireProtocol", String.join("/", preset.wireProtocols())},
+                "modelWireProtocol 仅支持 " + String.join("/", preset.wireProtocols()));
+    }
+
+    private static BizException invalidModelBaseUrl() {
+        return BizException.keyed(ErrorCode.PARAM_INVALID, "executor.config.model_base_url_invalid", null,
+                "模型 Base URL 格式不合法，请提供不超过 512 个字符的 HTTP/HTTPS 地址");
+    }
+
+    private static String trimOrNull(String value) {
+        return value == null ? null : value.trim();
     }
 
     private static BizException incomplete() {
@@ -332,12 +566,12 @@ public class ExecutorLaunchConfigService {
 
     private static ExecutorLaunchConfigVO toVo(LaunchConfig config, int version,
             ExecutorProviderDescriptor descriptor) {
-        // The VO only exposes the model settings the family's launch-arg policy actually sends: families that
-        // send nothing (Claude Code, Cursor) report them null even when a legacy row still holds values.
         ExecutorProviderDescriptor.LaunchArgPolicy policy = descriptor == null
                 ? ExecutorProviderDescriptor.LaunchArgPolicy.NONE : descriptor.launchArgPolicy();
+        boolean persistsModel = descriptor != null && descriptor.persistsModel();
+        boolean supportsProvider = descriptor != null && descriptor.supportsModelProvider();
         ExecutorLaunchConfigVO vo = new ExecutorLaunchConfigVO();
-        vo.setModel(policy.model() ? config.model : null);
+        vo.setModel(persistsModel ? config.model : null);
         vo.setReasoningEffort(policy.reasoningEffort() ? config.reasoningEffort : null);
         vo.setContextWindow(policy.contextWindow() ? config.contextWindow : null);
         vo.setMemoryMode(config.memoryMode);
@@ -348,6 +582,12 @@ public class ExecutorLaunchConfigService {
         vo.setWorkspaceRoot(config.workspaceRoot);
         vo.setDaemonName(config.daemonName);
         vo.setDebug(config.debug);
+        if (supportsProvider) {
+            vo.setModelProvider(config.modelProvider);
+            vo.setModelWireProtocol(config.modelWireProtocol);
+            vo.setModelBaseUrl(config.modelBaseUrl);
+            vo.setInjectModelEnv(config.injectModelEnv);
+        }
         vo.setVersion(version);
         return vo;
     }
@@ -426,5 +666,9 @@ public class ExecutorLaunchConfigService {
         public String workspaceRoot;
         public String daemonName;
         public Boolean debug;
+        public String modelProvider;
+        public String modelWireProtocol;
+        public String modelBaseUrl;
+        public Boolean injectModelEnv;
     }
 }

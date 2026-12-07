@@ -29,6 +29,14 @@ public class ExecutorVO {
     private String model;
     /** Display name of {@link #model} resolved from the provider model catalog; null when unknown. */
     private String modelName;
+    /** Configured model id persisted in {@code executor.launch_config}. */
+    private String configuredModel;
+    /** Bound model provider preset id persisted in {@code executor.launch_config}. */
+    private String modelProvider;
+    /** Bound wire protocol persisted in {@code executor.launch_config}. */
+    private String modelWireProtocol;
+    /** Custom base URL override persisted in {@code executor.launch_config}. */
+    private String modelBaseUrl;
     private Date gmtCreate;
     private boolean restartSupported;
     private boolean updateRestartSupported;

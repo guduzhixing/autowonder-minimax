@@ -109,7 +109,7 @@ class HarnessPreviewServiceTest {
 
     @Test
     void claudePreviewFreezesStaticDefaultModelWithoutLiveCatalog() {
-        // liveCatalog 对 claude provider 恒为 null 且不应被调用：预检改走静态 MiniMax 清单。
+        // liveCatalog 对 claude provider 恒为 null 且不应被调用：预检改走默认提供商建议模型。
         Map<String, Object> preview = preview(
                 Map.of("onboardingId", onboarding.id(), "expectedVersion", onboarding.version(),
                         "clientKind", "CLAUDE_CODE"));
@@ -136,33 +136,33 @@ class HarnessPreviewServiceTest {
     }
 
     @Test
-    void claudeOverrideInsideStaticCatalogIsFrozen() {
+    void claudeOverrideAcceptsSuggestedAndCustomFreeformModels() {
         Map<String, Object> preview = preview(
                 Map.of("onboardingId", onboarding.id(), "expectedVersion", onboarding.version(),
                         "clientKind", "CLAUDE_CODE",
-                        "modelOverrides", Map.of("AW_AUTO_CR", Map.of("model", "MiniMax-M3.1-Flash"),
-                                "AW_AUTO_FS_DEV", Map.of("model", "MiniMax-M4"))));
+                        "modelOverrides", Map.of(
+                                "AW_AUTO_CR", Map.of("model", "MiniMax-M2.5"),
+                                "AW_AUTO_FS_DEV", Map.of("model", "claude-sonnet-4-5"))));
         assertEquals(List.of(), preview.get("conflicts"));
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> executors = (List<Map<String, Object>>) ((Map<String, Object>) preview.get("summary"))
                 .get("executors");
         Map<String, Object> cr = executors.stream()
                 .filter(item -> "AW_AUTO_CR".equals(item.get("roleCode"))).findFirst().orElseThrow();
-        assertEquals("MiniMax-M3.1-Flash", cr.get("model"));
+        assertEquals("MiniMax-M2.5", cr.get("model"));
         assertEquals("MODEL_OVERRIDE", cr.get("modelSource"));
-        // 显式覆盖为默认模型本身时，来源仍是 MODEL_OVERRIDE 而不是 STATIC_CATALOG。
         Map<String, Object> dev = executors.stream()
                 .filter(item -> "AW_AUTO_FS_DEV".equals(item.get("roleCode"))).findFirst().orElseThrow();
-        assertEquals("MiniMax-M4", dev.get("model"));
+        assertEquals("claude-sonnet-4-5", dev.get("model"));
         assertEquals("MODEL_OVERRIDE", dev.get("modelSource"));
     }
 
     @Test
-    void claudeOverrideOutsideStaticCatalogConflicts() {
+    void claudeOverrideRejectsMalformedModelId() {
         Map<String, Object> preview = preview(
                 Map.of("onboardingId", onboarding.id(), "expectedVersion", onboarding.version(),
                         "clientKind", "CLAUDE_CODE",
-                        "modelOverrides", Map.of("AW_AUTO_CR", Map.of("model", "qmodel_latest"))));
+                        "modelOverrides", Map.of("AW_AUTO_CR", Map.of("model", "invalid model!"))));
         assertNull(preview.get("snapshotId"));
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> conflicts = (List<Map<String, Object>>) preview.get("conflicts");

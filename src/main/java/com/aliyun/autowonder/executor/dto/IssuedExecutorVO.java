@@ -19,10 +19,13 @@ public class IssuedExecutorVO {
     private String clientKind;
     private String memoryMode;
     private Integer maxConcurrentDispatches;
-    /** Null for non-Qoder client kinds, whose launch config only carries a memory mode. */
     private String model;
     private String reasoningEffort;
     private String contextWindow;
+    private String modelProvider;
+    private String modelWireProtocol;
+    private String modelBaseUrl;
+    private Boolean injectModelEnv;
     /** Optimistic-lock version of the persisted config; 1 for a freshly created executor. */
     private Integer configVersion;
 }

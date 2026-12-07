@@ -1,5 +1,6 @@
 package com.aliyun.autowonder.ai.engine;
 
+import com.aliyun.autowonder.ai.provider.PlatformAiSettings;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -7,7 +8,9 @@ import java.io.ByteArrayInputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -120,5 +123,59 @@ class CliExecutorTest {
         assertEquals("claude", cmd.get(0));
         assertTrue(cmd.contains("用户说 'hello'"));
         assertTrue(cmd.contains("只输出 'JSON'"));
+    }
+
+    @Test
+    void parseStreamJsonExtractsResultUsageIncludingCacheTokens() {
+        String streamOutput = """
+                {"type":"assistant","message":{"content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":10,"output_tokens":5}}}
+                {"type":"result","result":"ok","session_id":"sess-u","usage":{"input_tokens":100,"cache_creation_input_tokens":20,"cache_read_input_tokens":30,"output_tokens":45}}
+                """;
+        CliExecutor.StreamParseResult parsed = CliExecutor.parseStreamOutput(
+                new ByteArrayInputStream(streamOutput.getBytes(StandardCharsets.UTF_8)));
+
+        assertEquals(150L, parsed.getInputTokens());
+        assertEquals(45L, parsed.getOutputTokens());
+    }
+
+    @Test
+    void parseStreamJsonFallsBackToAssistantUsageWhenResultUsageAbsent() {
+        String streamOutput = """
+                {"type":"assistant","message":{"content":[{"type":"text","text":"a"}],"usage":{"input_tokens":10,"cache_read_input_tokens":5,"output_tokens":3}}}
+                {"type":"assistant","message":{"content":[{"type":"text","text":"b"}],"usage":{"input_tokens":20,"cache_creation_input_tokens":2,"output_tokens":7}}}
+                {"type":"result","result":"ab","session_id":"sess-fallback"}
+                """;
+        CliExecutor.StreamParseResult parsed = CliExecutor.parseStreamOutput(
+                new ByteArrayInputStream(streamOutput.getBytes(StandardCharsets.UTF_8)));
+
+        assertEquals(37L, parsed.getInputTokens());
+        assertEquals(10L, parsed.getOutputTokens());
+    }
+
+    @Test
+    void configureEnvironmentClearsConflictingAuthVarAndInjectsModelAliases() {
+        Map<String, String> env = new HashMap<>();
+        env.put("ANTHROPIC_AUTH_TOKEN", "old-token");
+        CliExecutor.configureEnvironment(env, new PlatformAiSettings(
+                "anthropic", "anthropic", "https://api.anthropic.com", "claude-sonnet-4-5",
+                "api_key", "sk-ant-123", 120), "/tmp/work");
+
+        assertEquals("sk-ant-123", env.get("ANTHROPIC_API_KEY"));
+        assertFalse(env.containsKey("ANTHROPIC_AUTH_TOKEN"));
+        assertEquals("https://api.anthropic.com", env.get("ANTHROPIC_BASE_URL"));
+        assertEquals("claude-sonnet-4-5", env.get("ANTHROPIC_MODEL"));
+        assertEquals("claude-sonnet-4-5", env.get("ANTHROPIC_DEFAULT_SONNET_MODEL"));
+        assertEquals("claude-sonnet-4-5", env.get("ANTHROPIC_DEFAULT_OPUS_MODEL"));
+        assertEquals("claude-sonnet-4-5", env.get("ANTHROPIC_DEFAULT_HAIKU_MODEL"));
+        assertEquals("claude-sonnet-4-5", env.get("ANTHROPIC_SMALL_FAST_MODEL"));
+        assertEquals("/tmp/work", env.get("HOME"));
+
+        CliExecutor.configureEnvironment(env, new PlatformAiSettings(
+                "minimax_cn", "anthropic", "https://api.minimaxi.com/anthropic", "MiniMax-M2.7",
+                "auth_token", "sk-cp-xyz", 300), "/tmp/work2");
+
+        assertEquals("sk-cp-xyz", env.get("ANTHROPIC_AUTH_TOKEN"));
+        assertFalse(env.containsKey("ANTHROPIC_API_KEY"));
+        assertEquals("MiniMax-M2.7", env.get("ANTHROPIC_MODEL"));
     }
 }

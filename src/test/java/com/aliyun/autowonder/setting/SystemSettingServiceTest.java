@@ -261,4 +261,66 @@ class SystemSettingServiceTest {
         }} finally {org.springframework.context.i18n.LocaleContextHolder.resetLocaleContext();}
     }
 
+    @Test
+    void updateGroupNormalizesPlainStringScalarsForJsonColumnAndClearsBlank() {
+        when(settingDao.findByUk(eq(1L), eq("AI"), anyString())).thenReturn(null);
+
+        var plain = new UpdateSettingsRequest.SettingItem();
+        plain.setKey("provider");
+        plain.setValueJson("minimax_cn");
+        plain.setSecret(false);
+
+        var blank = new UpdateSettingsRequest.SettingItem();
+        blank.setKey("base_url");
+        blank.setValueJson("  ");
+        blank.setSecret(false);
+
+        var req = new UpdateSettingsRequest();
+        req.setItems(List.of(plain, blank));
+
+        service.updateGroup("AI", req, 1L, 2L);
+
+        verify(settingDao).insert(argThat(s ->
+                "provider".equals(s.getSettingKey()) && "\"minimax_cn\"".equals(s.getValueJson())));
+        verify(settingDao).insert(argThat(s ->
+                "base_url".equals(s.getSettingKey()) && s.getValueJson() == null));
+    }
+
+    @Test
+    void updateGroupEnforcesAiSecretAndValueValidationRules() {
+        var nonSecretKey = new UpdateSettingsRequest.SettingItem();
+        nonSecretKey.setKey("api_key");
+        nonSecretKey.setValueJson("sk-raw");
+        nonSecretKey.setSecret(false);
+        var req1 = new UpdateSettingsRequest();
+        req1.setItems(List.of(nonSecretKey));
+        BizException ex1 = assertThrows(BizException.class, () -> service.updateGroup("AI", req1, 1L, 2L));
+        assertEquals(ErrorCode.PARAM_INVALID.getCode(), ex1.getCode());
+        assertTrue(ex1.getMessage().contains("api_key"));
+
+        var badProvider = new UpdateSettingsRequest.SettingItem();
+        badProvider.setKey("provider");
+        badProvider.setValueJson("bogus");
+        var req2 = new UpdateSettingsRequest();
+        req2.setItems(List.of(badProvider));
+        BizException ex2 = assertThrows(BizException.class, () -> service.updateGroup("AI", req2, 1L, 2L));
+        assertEquals(ErrorCode.PARAM_INVALID.getCode(), ex2.getCode());
+
+        var badTimeout = new UpdateSettingsRequest.SettingItem();
+        badTimeout.setKey("request_timeout_seconds");
+        badTimeout.setValueJson("10");
+        var req3 = new UpdateSettingsRequest();
+        req3.setItems(List.of(badTimeout));
+        assertThrows(BizException.class, () -> service.updateGroup("AI", req3, 1L, 2L));
+
+        var badDate = new UpdateSettingsRequest.SettingItem();
+        badDate.setKey("minimax_plan_expires_at");
+        badDate.setValueJson("2027-02-30");
+        var req4 = new UpdateSettingsRequest();
+        req4.setItems(List.of(badDate));
+        assertThrows(BizException.class, () -> service.updateGroup("AI", req4, 1L, 2L));
+
+        verifyNoInteractions(settingDao);
+    }
+
 }

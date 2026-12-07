@@ -1,14 +1,18 @@
 package com.aliyun.autowonder.executor;
 
+import com.aliyun.autowonder.ai.provider.ModelProviderPreset;
 import com.aliyun.autowonder.common.error.BizException;
 import com.aliyun.autowonder.common.error.ErrorCode;
 import com.aliyun.autowonder.common.i18n.SystemMessages;
+import com.aliyun.autowonder.executor.dto.ExecutorClientKindVO;
 import com.aliyun.autowonder.executor.dto.ExecutorLaunchOptionsVO;
+import com.aliyun.autowonder.executor.dto.LaunchArgPolicyVO;
 import com.aliyun.autowonder.executor.dto.ProviderModelCatalogItemVO;
 import com.aliyun.autowonder.executor.dto.ProviderModelCatalogVO;
 import com.aliyun.autowonder.executor.dto.SelectOptionVO;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -31,10 +35,14 @@ public class ExecutorLaunchOptionsService {
     public static final String CLIENT_KIND_QODER_CLI = "QODER_CLI";
     public static final String CLIENT_KIND_QODER_CN_CLI = "QODER_CN_CLI";
     public static final String CLIENT_KIND_CODEX_CLI = "CODEX_CLI";
+    public static final String CLIENT_KIND_OPENCODE = "OPENCODE";
+    public static final String CLIENT_KIND_GEMINI_CLI = "GEMINI_CLI";
     public static final String PROVIDER_QODER = "qoder";
     public static final String PROVIDER_QODER_CN = "qodercn";
     public static final String PROVIDER_CLAUDE = "claude";
     public static final String PROVIDER_CODEX = "codex";
+    public static final String PROVIDER_OPENCODE = "opencode";
+    public static final String PROVIDER_GEMINI = "gemini";
     public static final String PROVIDER_CURSOR = "cursor";
 
     public static final String MEMORY_MODE_PLATFORM = "platform";
@@ -49,11 +57,9 @@ public class ExecutorLaunchOptionsService {
      */
     public static final String DEFAULT_MODEL = "qmodel_latest";
     /**
-     * The Claude Code family runs on MiniMax models through the Anthropic-compatible endpoint, so its defaults
-     * are the MiniMax ids rather than Qoder catalog ids. MiniMax-M4 offers a 1M context window.
+     * Default model id for MiniMax-backed freeform presets.
      */
     public static final String MINIMAX_DEFAULT_MODEL = "MiniMax-M4";
-    public static final String MINIMAX_FLASH_MODEL = "MiniMax-M3.1-Flash";
     public static final String DEFAULT_CONTEXT_WINDOW = "260000";
     public static final String CLAUDE_DEFAULT_CONTEXT_WINDOW = "1000000";
     public static final String DEFAULT_REASONING_EFFORT = "medium";
@@ -119,23 +125,101 @@ public class ExecutorLaunchOptionsService {
             SelectOptionVO.of("mmodel", "MiniMax-M3"));
 
     private final ProviderModelCatalogService modelCatalogService;
+    private ExecutorKindProperties kindProperties;
 
     public ExecutorLaunchOptionsService(ProviderModelCatalogService modelCatalogService) {
         this.modelCatalogService = modelCatalogService;
     }
 
-    public static List<SelectOptionVO> creatableClientKinds() {
-        return CREATABLE_CLIENT_KINDS.stream().map(option -> {
-            ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forClientKind(option.getValue());
-            return new SelectOptionVO(option.getValue(),
-                    SystemMessages.render(descriptor.labelKey(), null, option.getLabel()),
-                    SystemMessages.render(descriptor.descriptionKey(), null, option.getDescription()));
-        }).toList();
+    @Autowired(required = false)
+    public void setExecutorKindProperties(ExecutorKindProperties kindProperties) {
+        this.kindProperties = kindProperties;
     }
 
-    /** The static MiniMax model list offered for the Claude Code family, as fresh copies. */
+    public static List<SelectOptionVO> creatableClientKinds() {
+        return toClientKindOptions(ExecutorProviderDescriptor.creatableKinds());
+    }
+
+    public List<SelectOptionVO> effectiveCreatableClientKinds() {
+        return toClientKindOptions(effectiveCreatableDescriptors());
+    }
+
+    public List<String> effectiveCreatableClientKindValues() {
+        return effectiveCreatableDescriptors().stream()
+                .map(ExecutorProviderDescriptor::clientKind)
+                .toList();
+    }
+
+    public boolean isEffectiveCreatableClientKind(String clientKind) {
+        ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forClientKind(clientKind);
+        if (descriptor == null) {
+            return false;
+        }
+        if (kindProperties != null && kindProperties.hasOverride()) {
+            return kindProperties.configuredCreatableKinds().contains(descriptor.clientKind());
+        }
+        return descriptor.creatable();
+    }
+
+    public String requireEffectiveCreatableClientKind(String clientKind, ErrorCode invalid) {
+        if (!isEffectiveCreatableClientKind(clientKind)) {
+            List<String> allowed = effectiveCreatableClientKindValues();
+            throw BizException.keyed(invalid, "executor.option.only_supported",
+                    new Object[]{"clientKind", String.join("/", allowed)},
+                    "clientKind 仅支持 " + String.join("/", allowed));
+        }
+        return canonicalClientKind(clientKind);
+    }
+
+    public List<ExecutorClientKindVO> listClientKinds() {
+        return ExecutorProviderDescriptor.all().stream()
+                .map(descriptor -> toClientKindVO(descriptor, isEffectiveCreatableClientKind(descriptor.clientKind())))
+                .toList();
+    }
+
+    public static List<ExecutorClientKindVO> defaultClientKinds() {
+        return ExecutorProviderDescriptor.all().stream()
+                .map(descriptor -> toClientKindVO(descriptor, descriptor.creatable()))
+                .toList();
+    }
+
+    private List<ExecutorProviderDescriptor> effectiveCreatableDescriptors() {
+        if (kindProperties != null && kindProperties.hasOverride()) {
+            var configured = kindProperties.configuredCreatableKinds();
+            return ExecutorProviderDescriptor.all().stream()
+                    .filter(descriptor -> configured.contains(descriptor.clientKind()))
+                    .toList();
+        }
+        return ExecutorProviderDescriptor.creatableKinds();
+    }
+
+    private static List<SelectOptionVO> toClientKindOptions(List<ExecutorProviderDescriptor> descriptors) {
+        return descriptors.stream()
+                .map(descriptor -> new SelectOptionVO(descriptor.clientKind(),
+                        SystemMessages.render(descriptor.labelKey(), null, descriptor.label()),
+                        SystemMessages.render(descriptor.descriptionKey(), null, descriptor.description())))
+                .toList();
+    }
+
+    private static ExecutorClientKindVO toClientKindVO(ExecutorProviderDescriptor descriptor, boolean creatable) {
+        return new ExecutorClientKindVO(
+                descriptor.clientKind(),
+                descriptor.provider(),
+                SystemMessages.render(descriptor.labelKey(), null, descriptor.label()),
+                descriptor.labelKey(),
+                descriptor.descriptionKey(),
+                creatable,
+                descriptor.modelSource().name(),
+                descriptor.supportsModelProvider(),
+                descriptor.defaultWireProtocol(),
+                descriptor.defaultModelProvider(),
+                LaunchArgPolicyVO.from(descriptor.launchArgPolicy())
+        );
+    }
+
+    /** Suggested model options for Claude Code from its default provider preset, as fresh copies. */
     public static List<SelectOptionVO> claudeModels() {
-        return ExecutorProviderDescriptor.forClientKind(CLIENT_KIND_CLAUDE_CODE).staticModelOptions();
+        return ExecutorProviderDescriptor.forClientKind(CLIENT_KIND_CLAUDE_CODE).suggestedModelOptions();
     }
 
     public static List<String> creatableClientKindValues() {
@@ -197,17 +281,21 @@ public class ExecutorLaunchOptionsService {
      * read for {@code tenantId} only, so a workspace never sees another workspace's quota-limited model list.
      */
     public ExecutorLaunchOptionsVO launchOptions(long tenantId, String clientKind) {
-        String canonical = requireCreatableClientKind(clientKind);
-        // Every per-family choice below comes from the descriptor: CATALOG families read the live provider
-        // catalog (with the static fallback list while no snapshot exists), STATIC families offer their
-        // descriptor's static model table, and defaults/efforts/windows are the descriptor's own values.
+        return launchOptions(tenantId, clientKind, ErrorCode.MCP_TOOL_ARGUMENT_INVALID);
+    }
+
+    public ExecutorLaunchOptionsVO launchOptions(long tenantId, String clientKind, ErrorCode invalid) {
+        String canonical = requireEffectiveCreatableClientKind(clientKind, invalid);
         ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forClientKind(canonical);
         String provider = descriptor.provider();
-        boolean catalogBacked = descriptor.modelSource() == ExecutorProviderDescriptor.ModelSource.CATALOG;
+        ExecutorProviderDescriptor.ModelSource modelSource = descriptor.modelSource();
+        boolean catalogBacked = modelSource == ExecutorProviderDescriptor.ModelSource.CATALOG;
         ProviderModelCatalogVO catalog = catalogBacked ? liveCatalog(tenantId, provider) : null;
-        List<SelectOptionVO> models = catalogBacked
-                ? (catalog == null ? fallbackModels() : toOptions(catalog.getModels()))
-                : descriptor.staticModelOptions();
+        List<SelectOptionVO> models = switch (modelSource) {
+            case CATALOG -> catalog == null ? fallbackModels() : toOptions(catalog.getModels());
+            case FREEFORM -> descriptor.suggestedModelOptions();
+            case STATIC -> descriptor.staticModelOptions();
+        };
         List<SelectOptionVO> reasoningEfforts = descriptor.reasoningEfforts().stream()
                 .map(value -> REASONING_EFFORTS.stream()
                         .filter(option -> option.getValue().equals(value)).findFirst().orElseThrow())
@@ -232,6 +320,14 @@ public class ExecutorLaunchOptionsService {
         vo.setDefaultContextWindow(descriptor.defaultContextWindow());
         vo.setDefaultMemoryMode(DEFAULT_MEMORY_MODE);
         vo.setModelCatalogLastSuccessfulAt(catalog == null ? null : catalog.getLastSuccessfulAt());
+        vo.setModelSource(modelSource.name());
+        vo.setAllowCustomModel(descriptor.allowsCustomModel());
+        vo.setLaunchArgPolicy(LaunchArgPolicyVO.from(descriptor.launchArgPolicy()));
+        vo.setPersistsModel(descriptor.persistsModel());
+        vo.setSupportsModelProvider(descriptor.supportsModelProvider());
+        vo.setDefaultWireProtocol(descriptor.defaultWireProtocol());
+        vo.setDefaultModelProvider(descriptor.defaultModelProvider());
+        vo.setModelProviders(descriptor.supportsModelProvider() ? ModelProviderPreset.allVOs() : List.of());
         return vo;
     }
 
@@ -269,7 +365,7 @@ public class ExecutorLaunchOptionsService {
     }
 
     public String requireCreatableClientKind(String clientKind) {
-        return requireCreatableClientKind(clientKind, ErrorCode.MCP_TOOL_ARGUMENT_INVALID);
+        return requireEffectiveCreatableClientKind(clientKind, ErrorCode.MCP_TOOL_ARGUMENT_INVALID);
     }
 
     /**

@@ -1,5 +1,6 @@
 package com.aliyun.autowonder.ai.engine;
 
+import com.aliyun.autowonder.ai.provider.PlatformAiSettings;
 import com.aliyun.autowonder.json.JSON;
 import com.aliyun.autowonder.json.JSONArray;
 import com.aliyun.autowonder.json.JSONObject;
@@ -15,6 +16,7 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
@@ -71,6 +73,13 @@ public class CliExecutor {
 
     public CliResult execute(String prompt, String cliSessionRef, String workDir,
             String allowedTools, String systemPrompt, Consumer<String> onDelta) {
+        return execute(prompt, cliSessionRef, workDir, allowedTools, systemPrompt, onDelta, defaultSettings());
+    }
+
+    public CliResult execute(String prompt, String cliSessionRef, String workDir,
+            String allowedTools, String systemPrompt, Consumer<String> onDelta, PlatformAiSettings settings) {
+        PlatformAiSettings effective = settings != null ? settings : defaultSettings();
+        int effectiveTimeout = effective.timeoutSeconds() > 0 ? effective.timeoutSeconds() : timeoutSeconds;
         List<String> cmd = buildCommand(prompt, cliSessionRef, workDir, allowedTools, systemPrompt);
         CliResult result = new CliResult();
         log.info("cli exec start workDir={} promptLen={} hasResume={}", workDir, prompt.length(), cliSessionRef != null);
@@ -81,17 +90,13 @@ public class CliExecutor {
             ProcessBuilder pb = new ProcessBuilder(cmd);
             pb.directory(new File(workDir));
             pb.redirectErrorStream(false);
-            setEnvIfPresent(pb, "ANTHROPIC_API_KEY", anthropicApiKey);
-            setEnvIfPresent(pb, "ANTHROPIC_AUTH_TOKEN", anthropicAuthToken);
-            setEnvIfPresent(pb, "ANTHROPIC_BASE_URL", anthropicBaseUrl);
-            setEnvIfPresent(pb, "ANTHROPIC_MODEL", anthropicModel);
-            pb.environment().put("HOME", workDir);
-            log.info("CLI env ANTHROPIC_API_KEY={} ANTHROPIC_AUTH_TOKEN={} ANTHROPIC_BASE_URL={} ANTHROPIC_MODEL={} HOME={}",
-                    mask(anthropicApiKey), mask(anthropicAuthToken),
-                    anthropicBaseUrl, anthropicModel, workDir);
+            configureEnvironment(pb.environment(), effective, workDir);
+            log.info("CLI env provider={} authMode={} credential={} ANTHROPIC_BASE_URL={} ANTHROPIC_MODEL={} HOME={}",
+                    effective.provider(), effective.authMode(), mask(effective.credential()),
+                    effective.baseUrl(), effective.model(), workDir);
 
             Process process = pb.start();
-            log.info("CLI process started pid={} timeout={}s", process.pid(), timeoutSeconds);
+            log.info("CLI process started pid={} timeout={}s", process.pid(), effectiveTimeout);
             process.getOutputStream().close();
 
             CompletableFuture<String> stderrFuture = CompletableFuture.supplyAsync(() -> {
@@ -109,12 +114,12 @@ public class CliExecutor {
 
             String stderr = stderrFuture.join();
 
-            boolean finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS);
+            boolean finished = process.waitFor(effectiveTimeout, TimeUnit.SECONDS);
             if (!finished) {
-                log.info("cli process timeout after {}s", timeoutSeconds);
+                log.info("cli process timeout after {}s", effectiveTimeout);
                 process.destroyForcibly();
                 result.setExitCode(-1);
-                result.setError("CLI timeout after " + timeoutSeconds + "s");
+                result.setError("CLI timeout after " + effectiveTimeout + "s");
                 return result;
             }
 
@@ -127,6 +132,8 @@ public class CliExecutor {
             result.setFullText(parsed.getText());
             result.setExtractedJson(parsed.getExtractedJson());
             result.setCliSessionId(parsed.getCliSessionId());
+            result.setInputTokens(parsed.getInputTokens());
+            result.setOutputTokens(parsed.getOutputTokens());
             if (process.exitValue() != 0) {
                 log.warn("CLI process failed exitCode={} stderr={}", process.exitValue(),
                         stderr.length() > 1000 ? stderr.substring(0, 1000) : stderr);
@@ -138,6 +145,45 @@ public class CliExecutor {
             result.setError(e.getMessage());
         }
         return result;
+    }
+
+    PlatformAiSettings defaultSettings() {
+        String authMode = (anthropicApiKey != null && !anthropicApiKey.isEmpty()
+                && (anthropicAuthToken == null || anthropicAuthToken.isEmpty()))
+                ? "api_key" : "auth_token";
+        String credential = "api_key".equals(authMode) ? anthropicApiKey : anthropicAuthToken;
+        return new PlatformAiSettings("yml", "anthropic", anthropicBaseUrl, anthropicModel,
+                authMode, credential, timeoutSeconds);
+    }
+
+    static void configureEnvironment(Map<String, String> env, PlatformAiSettings settings, String workDir) {
+        if (settings != null) {
+            String credential = settings.credential();
+            if ("api_key".equalsIgnoreCase(settings.authMode())) {
+                if (credential != null && !credential.isEmpty()) {
+                    env.put("ANTHROPIC_API_KEY", credential);
+                    env.remove("ANTHROPIC_AUTH_TOKEN");
+                }
+            } else {
+                if (credential != null && !credential.isEmpty()) {
+                    env.put("ANTHROPIC_AUTH_TOKEN", credential);
+                    env.remove("ANTHROPIC_API_KEY");
+                }
+            }
+            if (settings.baseUrl() != null && !settings.baseUrl().isEmpty()) {
+                env.put("ANTHROPIC_BASE_URL", settings.baseUrl());
+            }
+            if (settings.model() != null && !settings.model().isEmpty()) {
+                env.put("ANTHROPIC_MODEL", settings.model());
+                env.put("ANTHROPIC_DEFAULT_SONNET_MODEL", settings.model());
+                env.put("ANTHROPIC_DEFAULT_OPUS_MODEL", settings.model());
+                env.put("ANTHROPIC_DEFAULT_HAIKU_MODEL", settings.model());
+                env.put("ANTHROPIC_SMALL_FAST_MODEL", settings.model());
+            }
+        }
+        if (workDir != null) {
+            env.put("HOME", workDir);
+        }
     }
 
     public List<String> buildCommand(String prompt, String cliSessionRef, String workDir,
@@ -191,6 +237,11 @@ public class CliExecutor {
     public static StreamParseResult parseStreamOutput(InputStream inputStream, Consumer<String> onDelta) {
         StreamParseResult result = new StreamParseResult();
         StringBuilder fullText = new StringBuilder();
+        long assistantInputSum = 0L;
+        long assistantOutputSum = 0L;
+        boolean hasResultUsage = false;
+        long resultInput = 0L;
+        long resultOutput = 0L;
 
         try (BufferedReader reader = new BufferedReader(
                 new InputStreamReader(inputStream, StandardCharsets.UTF_8))) {
@@ -219,6 +270,11 @@ public class CliExecutor {
                                     }
                                 }
                             }
+                            JSONObject usage = msg.getJSONObject("usage");
+                            if (usage != null) {
+                                assistantInputSum += sumInputTokens(usage);
+                                assistantOutputSum += nonNegativeLong(usage, "output_tokens");
+                            }
                         }
                     } else if ("result".equals(type)) {
                         String resultText = event.getString("result");
@@ -226,6 +282,12 @@ public class CliExecutor {
                             fullText.append(resultText);
                         }
                         result.setCliSessionId(event.getString("session_id"));
+                        JSONObject usage = event.getJSONObject("usage");
+                        if (usage != null) {
+                            hasResultUsage = true;
+                            resultInput = sumInputTokens(usage);
+                            resultOutput = nonNegativeLong(usage, "output_tokens");
+                        }
                     }
                 } catch (Exception e) {
                     log.debug("CLI stdout non-JSON line: {}", line);
@@ -237,7 +299,20 @@ public class CliExecutor {
 
         result.setText(fullText.toString());
         result.setExtractedJson(extractJsonBlock(fullText.toString()));
+        result.setInputTokens(hasResultUsage ? resultInput : assistantInputSum);
+        result.setOutputTokens(hasResultUsage ? resultOutput : assistantOutputSum);
         return result;
+    }
+
+    private static long sumInputTokens(JSONObject usage) {
+        return nonNegativeLong(usage, "input_tokens")
+                + nonNegativeLong(usage, "cache_creation_input_tokens")
+                + nonNegativeLong(usage, "cache_read_input_tokens");
+    }
+
+    private static long nonNegativeLong(JSONObject usage, String key) {
+        Long value = usage.getLong(key);
+        return value != null && value > 0 ? value : 0L;
     }
 
     private static String extractJsonBlock(String text) {
@@ -333,9 +408,13 @@ public class CliExecutor {
         private String text;
         private String extractedJson;
         private String cliSessionId;
+        private long inputTokens;
+        private long outputTokens;
 
         public void setText(String text) { this.text = text; }
         public void setExtractedJson(String json) { this.extractedJson = json; }
         public void setCliSessionId(String id) { this.cliSessionId = id; }
+        public void setInputTokens(long inputTokens) { this.inputTokens = inputTokens; }
+        public void setOutputTokens(long outputTokens) { this.outputTokens = outputTokens; }
     }
 }

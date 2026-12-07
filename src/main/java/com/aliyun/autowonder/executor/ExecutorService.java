@@ -81,9 +81,13 @@ public class ExecutorService {
         if (req.getName() == null || req.getName().isBlank()) {
             throw new BizException(ErrorCode.EXECUTOR_NAME_REQUIRED);
         }
-        // REST 与 MCP 入口共用同一类型闸门并统一大小写：落库前拒绝空/非法类型，历史空值只存在于存量数据。
-        req.setClientKind(ExecutorLaunchOptionsService.requireCreatableClientKind(
-                req.getClientKind(), ErrorCode.EXECUTOR_CLIENT_KIND_INVALID));
+        ExecutorLaunchOptionsService optionsService = launchConfigService != null
+                ? launchConfigService.optionsService() : null;
+        req.setClientKind(optionsService != null
+                ? optionsService.requireEffectiveCreatableClientKind(
+                        req.getClientKind(), ErrorCode.EXECUTOR_CLIENT_KIND_INVALID)
+                : ExecutorLaunchOptionsService.requireCreatableClientKind(
+                        req.getClientKind(), ErrorCode.EXECUTOR_CLIENT_KIND_INVALID));
         // 先校验启动配置再落库：非法取值不能留下一个已创建的执行器和一个已签发的 Token。
         ExecutorLaunchConfigService.LaunchConfig launchConfig = launchConfigService.resolveForCreate(tenantId, req);
 
@@ -113,6 +117,10 @@ public class ExecutorService {
         vo.setModel(launchConfig.model);
         vo.setReasoningEffort(launchConfig.reasoningEffort);
         vo.setContextWindow(launchConfig.contextWindow);
+        vo.setModelProvider(launchConfig.modelProvider);
+        vo.setModelWireProtocol(launchConfig.modelWireProtocol);
+        vo.setModelBaseUrl(launchConfig.modelBaseUrl);
+        vo.setInjectModelEnv(launchConfig.injectModelEnv);
         // The insert leaves config_version to its database default, so the first update carries version=1.
         vo.setConfigVersion(1);
         return vo;
@@ -304,6 +312,16 @@ public class ExecutorService {
         vo.setLastHeartbeat(e.getLastHeartbeat());
         vo.setVersion(presence.version());
         vo.setModel(presence.model());
+        ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forClientKind(e.getClientKind());
+        if (descriptor != null && descriptor.persistsModel()) {
+            ExecutorLaunchConfigService.LaunchConfig cfg = ExecutorLaunchConfigService.parse(e.getLaunchConfig());
+            vo.setConfiguredModel(cfg.model);
+            if (descriptor.supportsModelProvider()) {
+                vo.setModelProvider(cfg.modelProvider);
+                vo.setModelWireProtocol(cfg.modelWireProtocol);
+                vo.setModelBaseUrl(cfg.modelBaseUrl);
+            }
+        }
         vo.setGmtCreate(e.getGmtCreate());
         vo.setLastStartedAt(e.getLastStartedAt());
         Set<String> features = presence.protocolFeatures();

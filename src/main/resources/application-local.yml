@@ -35,8 +35,8 @@ spring:
 autowonder:
   ai:
     anthropic-auth-token: ${ANTHROPIC_AUTH_TOKEN:}
-    # Platform AI defaults to MiniMax (issue #4): Anthropic-compatible endpoint on api.minimax.cn.
+    # Platform AI defaults to MiniMax (issue #4): Anthropic-compatible endpoint on api.minimaxi.com.
     # ANTHROPIC_AUTH_TOKEN must be a MiniMax subscription key (sk-cp-...); subscription and
     # pay-as-you-go keys are not interchangeable. Override the env vars to switch back to Anthropic.
-    anthropic-base-url: ${ANTHROPIC_BASE_URL:https://api.minimax.cn/anthropic}
+    anthropic-base-url: ${ANTHROPIC_BASE_URL:https://api.minimaxi.com/anthropic}
     anthropic-model: ${ANTHROPIC_MODEL:MiniMax-M4}

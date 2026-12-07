@@ -15,8 +15,11 @@ public class CreateExecutorRequest {
     private String clientKind;
     private String memoryMode;
     private Integer maxConcurrentDispatches;
-    /** Qoder model id; ignored for non-Qoder client kinds. */
     private String model;
     private String reasoningEffort;
     private String contextWindow;
+    private String modelProvider;
+    private String modelWireProtocol;
+    private String modelBaseUrl;
+    private Boolean injectModelEnv;
 }

@@ -7,6 +7,8 @@ import com.aliyun.autowonder.ai.AiSessionDO;
 import com.aliyun.autowonder.ai.AiSessionDao;
 import com.aliyun.autowonder.ai.adapter.SceneAdapter;
 import com.aliyun.autowonder.ai.adapter.SceneRegistry;
+import com.aliyun.autowonder.ai.provider.PlatformAiSettings;
+import com.aliyun.autowonder.ai.provider.PlatformAiSettingsResolver;
 import com.aliyun.autowonder.aiusage.AiUsageService;
 import com.aliyun.autowonder.redis.RedisManager;
 import com.aliyun.autowonder.repo.RepoDO;
@@ -14,6 +16,7 @@ import com.aliyun.autowonder.repo.RepoDao;
 import com.aliyun.autowonder.websocket.NodeIdentity;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
@@ -47,9 +50,15 @@ public class AiWorkerPool {
     private final RepoWorkspacePreparer repoWorkspacePreparer;
     private final int poolSize;
     private final int queuePollSec;
+    private PlatformAiSettingsResolver platformAiSettingsResolver;
 
     private ExecutorService threadPool;
     private volatile boolean running = true;
+
+    @Autowired(required = false)
+    public void setPlatformAiSettingsResolver(PlatformAiSettingsResolver platformAiSettingsResolver) {
+        this.platformAiSettingsResolver = platformAiSettingsResolver;
+    }
 
     public AiWorkerPool(AiSessionDao sessionDao, AiMessageDao messageDao,
             SceneRegistry sceneRegistry,
@@ -221,9 +230,18 @@ public class AiWorkerPool {
                     prompt != null ? prompt.length() : 0, cliWorkDir, isResume,
                     prompt != null ? prompt.substring(0, Math.min(prompt.length(), 200)) : "null");
 
-            CliResult result = cliExecutor.execute(prompt, session.getCliSessionRef(),
-                    cliWorkDir.toString(), allowedToolsFor(session), isResume ? null : systemPrompt,
-                    text -> streamPublisher.publishDelta(session.getId(), session.getTenantId(), text));
+            CliResult result;
+            if (platformAiSettingsResolver != null) {
+                PlatformAiSettings settings = platformAiSettingsResolver.resolve(session.getTenantId());
+                result = cliExecutor.execute(prompt, session.getCliSessionRef(),
+                        cliWorkDir.toString(), allowedToolsFor(session), isResume ? null : systemPrompt,
+                        text -> streamPublisher.publishDelta(session.getId(), session.getTenantId(), text),
+                        settings);
+            } else {
+                result = cliExecutor.execute(prompt, session.getCliSessionRef(),
+                        cliWorkDir.toString(), allowedToolsFor(session), isResume ? null : systemPrompt,
+                        text -> streamPublisher.publishDelta(session.getId(), session.getTenantId(), text));
+            }
             log.info("AI session step=cli_done sessionId={} exitCode={} success={} hasJson={} cliSessionId={} fullTextLen={} error={}",
                     session.getId(), result.getExitCode(), result.isSuccess(),
                     result.getExtractedJson() != null, result.getCliSessionId(),
@@ -273,7 +291,8 @@ public class AiWorkerPool {
             streamPublisher.publishStatus(session.getId(), session.getTenantId(), AiConstants.Status.WAIT_USER);
             log.info("AI session waiting for user sessionId={} scene={} hasJson={}",
                     session.getId(), session.getScene(), extracted != null);
-            aiUsageService.recordUsage(session.getTenantId(), session.getScene(), 0, 0);
+            aiUsageService.recordUsage(session.getTenantId(), session.getScene(),
+                    result.getInputTokens(), result.getOutputTokens());
         } catch (Exception e) {
             log.error("session execution error id={}", session.getId(), e);
             sessionDao.updateFailed(session.getId(), session.getTenantId(),

@@ -5969,11 +5969,18 @@ class McpToolServiceTest {
         assertEquals(List.of("workspaceId", "agentId", "name", "clientKind"),
                 schemaFor("autowonder.create_executor").get("required"));
 
-        List<String> clientKinds = List.of("CLAUDE_CODE", "QODER_CLI", "QODER_CN_CLI", "CODEX_CLI");
+        List<String> clientKinds = List.of("CLAUDE_CODE", "QODER_CLI", "QODER_CN_CLI", "CODEX_CLI", "OPENCODE");
         assertEquals(clientKinds, enumValues("autowonder.create_executor", "clientKind"));
         assertEquals(clientKinds, enumValues("autowonder.get_executor_launch_options", "clientKind"));
         // 历史缺类型执行器的恢复入口与创建入口共用同一套可创建类型枚举
         assertEquals(clientKinds, enumValues("autowonder.update_executor_launch_config", "clientKind"));
+        for (String tool : List.of("autowonder.create_executor", "autowonder.update_executor_launch_config")) {
+            Map<String, Object> props = properties(schemaFor(tool));
+            assertTrue(props.containsKey("modelProvider"), tool);
+            assertTrue(props.containsKey("modelWireProtocol"), tool);
+            assertTrue(props.containsKey("modelBaseUrl"), tool);
+            assertTrue(props.containsKey("injectModelEnv"), tool);
+        }
         List<String> memoryModes = List.of("platform", "provider-local", "none");
         for (String tool : List.of("autowonder.create_executor",
                 "autowonder.update_executor_launch_config")) {
@@ -6229,9 +6236,9 @@ class McpToolServiceTest {
         List<SelectOptionVO> kinds =
                 (List<SelectOptionVO>) call(principal, "autowonder.list_executor_client_kinds", Map.of());
 
-        assertEquals(List.of("CLAUDE_CODE", "QODER_CLI", "QODER_CN_CLI", "CODEX_CLI"),
+        assertEquals(List.of("CLAUDE_CODE", "QODER_CLI", "QODER_CN_CLI", "CODEX_CLI", "OPENCODE"),
                 kinds.stream().map(SelectOptionVO::getValue).toList());
-        assertEquals(List.of("Claude Code", "Qoder CLI", "Qoder CLI CN", "Codex CLI"),
+        assertEquals(List.of("Claude Code", "Qoder CLI", "Qoder CLI CN", "Codex CLI", "OpenCode"),
                 kinds.stream().map(SelectOptionVO::getLabel).toList());
         verifyNoInteractions(executorService);
     }
@@ -6268,7 +6275,7 @@ class McpToolServiceTest {
                 "autowonder.get_executor_launch_options", Map.of("clientKind", "CURSOR_CLI")));
 
         assertEquals("27003", exception.getCode());
-        assertTrue(exception.getMessage().contains("clientKind 仅支持 CLAUDE_CODE/QODER_CLI/QODER_CN_CLI/CODEX_CLI"));
+        assertTrue(exception.getMessage().contains("clientKind 仅支持 CLAUDE_CODE/QODER_CLI/QODER_CN_CLI/CODEX_CLI/OPENCODE"));
         verifyNoInteractions(providerModelCatalogService);
     }
 
@@ -6721,7 +6728,7 @@ class McpToolServiceTest {
 
         List<SelectOptionVO> kinds =
                 (List<SelectOptionVO>) call(admin, "autowonder.list_executor_client_kinds", Map.of());
-        assertEquals(List.of("CLAUDE_CODE", "QODER_CLI", "QODER_CN_CLI", "CODEX_CLI"),
+        assertEquals(List.of("CLAUDE_CODE", "QODER_CLI", "QODER_CN_CLI", "CODEX_CLI", "OPENCODE"),
                 kinds.stream().map(SelectOptionVO::getValue).toList());
     }
 

@@ -378,8 +378,28 @@ class ExecutorLaunchConfigServiceTest {
     }
 
     @Test
-    void updateConfig_stores_only_memory_mode_for_a_non_qoder_executor() {
-        when(executorDao.findById(9L)).thenReturn(executor(9L, "CLAUDE_CODE", null, 1));
+    void updateConfig_preserves_model_and_provider_for_claude_code_when_minimal_update_is_sent() {
+        when(executorDao.findById(9L)).thenReturn(executor(9L, "CLAUDE_CODE",
+                "{\"memoryMode\":\"platform\",\"model\":\"claude-sonnet-4-5\","
+                        + "\"modelProvider\":\"anthropic\",\"modelWireProtocol\":\"anthropic\",\"injectModelEnv\":true}", 1));
+        when(executorDao.updateLaunchConfig(eq(9L), eq(TENANT), anyString(), eq(1), eq(USER))).thenReturn(1);
+
+        ExecutorLaunchConfigVO vo = service.updateConfig(9L, TENANT,
+                req(1, "none", null, null, null), USER);
+
+        assertEquals("claude-sonnet-4-5", vo.getModel());
+        assertEquals("anthropic", vo.getModelProvider());
+        assertEquals("anthropic", vo.getModelWireProtocol());
+        assertTrue(vo.getInjectModelEnv());
+        assertNull(vo.getReasoningEffort());
+        assertNull(vo.getContextWindow());
+        assertEquals("none", vo.getMemoryMode());
+        assertEquals(2, vo.getVersion());
+    }
+
+    @Test
+    void updateConfig_stores_only_memory_mode_for_cursor_cli() {
+        when(executorDao.findById(9L)).thenReturn(executor(9L, "CURSOR_CLI", null, 1));
         when(executorDao.updateLaunchConfig(eq(9L), eq(TENANT), anyString(), eq(1), eq(USER))).thenReturn(1);
 
         ExecutorLaunchConfigVO vo = service.updateConfig(9L, TENANT,
@@ -392,6 +412,36 @@ class ExecutorLaunchConfigServiceTest {
         verify(executorDao).updateLaunchConfig(eq(9L), eq(TENANT), json.capture(), eq(1), eq(USER));
         assertFalse(json.getValue().contains("model"));
         assertTrue(json.getValue().contains("\"memoryMode\":\"none\""));
+    }
+
+    @Test
+    void updateConfig_persists_provider_binding_and_clears_base_url_when_blank_or_switched() {
+        when(executorDao.findById(9L)).thenReturn(executor(9L, "CLAUDE_CODE",
+                "{\"memoryMode\":\"platform\",\"model\":\"MiniMax-M2.7\",\"modelProvider\":\"custom\","
+                        + "\"modelWireProtocol\":\"anthropic\",\"modelBaseUrl\":\"https://relay.example/anthropic\","
+                        + "\"injectModelEnv\":true}", 1));
+        when(executorDao.updateLaunchConfig(eq(9L), eq(TENANT), anyString(), eq(1), eq(USER))).thenReturn(1);
+
+        UpdateExecutorLaunchConfigRequest switchProvider = req(1, "platform", "MiniMax-M2.5", null, null);
+        switchProvider.setModelProvider("minimax_global");
+        ExecutorLaunchConfigVO vo = service.updateConfig(9L, TENANT, switchProvider, USER);
+        assertEquals("minimax_global", vo.getModelProvider());
+        assertEquals("MiniMax-M2.5", vo.getModel());
+        assertNull(vo.getModelBaseUrl());
+
+        UpdateExecutorLaunchConfigRequest clearUrl = req(1, "platform", "MiniMax-M2.5", null, null);
+        clearUrl.setModelProvider("minimax_cn");
+        clearUrl.setModelBaseUrl("");
+        vo = service.updateConfig(9L, TENANT, clearUrl, USER);
+        assertEquals("minimax_cn", vo.getModelProvider());
+        assertNull(vo.getModelBaseUrl());
+
+        when(executorDao.findById(9L)).thenReturn(executor(9L, "CLAUDE_CODE",
+                "{\"memoryMode\":\"platform\",\"model\":\"MiniMax-M2.5\",\"modelProvider\":\"minimax_cn\","
+                        + "\"modelWireProtocol\":\"anthropic\",\"injectModelEnv\":true}", 1));
+        UpdateExecutorLaunchConfigRequest invalidCustom = req(1, "platform", "gpt-5", null, null);
+        invalidCustom.setModelProvider("custom");
+        assertThrows(BizException.class, () -> service.updateConfig(9L, TENANT, invalidCustom, USER));
     }
 
     @Test
@@ -619,14 +669,30 @@ class ExecutorLaunchConfigServiceTest {
     }
 
     @Test
-    void resolveForCreate_stores_only_memory_mode_for_a_non_qoder_client_kind() {
+    void resolveForCreate_persists_model_and_provider_for_claude_code_without_reasoning_or_context() {
+        CreateExecutorRequest request = create("CLAUDE_CODE", "provider-local", "claude-sonnet-4-5", "low", "400000");
+        request.setModelProvider("anthropic");
+        ExecutorLaunchConfigService.LaunchConfig config = service.resolveForCreate(TENANT, request);
+
+        assertEquals("provider-local", config.memoryMode);
+        assertEquals("claude-sonnet-4-5", config.model);
+        assertEquals("anthropic", config.modelProvider);
+        assertEquals("anthropic", config.modelWireProtocol);
+        assertTrue(config.injectModelEnv);
+        assertNull(config.reasoningEffort);
+        assertNull(config.contextWindow);
+    }
+
+    @Test
+    void resolveForCreate_stores_only_memory_mode_for_cursor_cli() {
         ExecutorLaunchConfigService.LaunchConfig config =
-                service.resolveForCreate(TENANT, create("CLAUDE_CODE", "provider-local", "lite", "low", "400000"));
+                service.resolveForCreate(TENANT, create("CURSOR_CLI", "provider-local", "lite", "low", "400000"));
 
         assertEquals("provider-local", config.memoryMode);
         assertNull(config.model);
         assertNull(config.reasoningEffort);
         assertNull(config.contextWindow);
+        assertNull(config.modelProvider);
     }
 
     @Test
@@ -635,32 +701,35 @@ class ExecutorLaunchConfigServiceTest {
                 service.resolveForCreate(TENANT, create("CODEX_CLI", "platform", null, null, null));
 
         assertEquals("MiniMax-M4", config.model);
+        assertEquals("minimax_cn", config.modelProvider);
+        assertEquals("openai", config.modelWireProtocol);
+        assertTrue(config.injectModelEnv);
         assertEquals("medium", config.reasoningEffort);
         // The Codex launch-arg policy sends model and reasoning effort only; the context window is not stored.
         assertNull(config.contextWindow);
     }
 
     @Test
-    void resolveForCreate_for_codex_validates_the_model_against_the_static_minimax_table() {
+    void resolveForCreate_for_codex_accepts_any_valid_freeform_model_and_rejects_invalid_format() {
         ExecutorLaunchConfigService.LaunchConfig config =
-                service.resolveForCreate(TENANT, create("CODEX_CLI", "platform", "MiniMax-M3.1-Flash", "low", null));
-        assertEquals("MiniMax-M3.1-Flash", config.model);
+                service.resolveForCreate(TENANT, create("CODEX_CLI", "platform", "gpt-5-codex", "low", null));
+        assertEquals("gpt-5-codex", config.model);
         assertEquals("low", config.reasoningEffort);
 
         BizException ex = assertThrows(BizException.class, () ->
-                service.resolveForCreate(TENANT, create("CODEX_CLI", "platform", "qmodel_38max", "low", null)));
+                service.resolveForCreate(TENANT, create("CODEX_CLI", "platform", "invalid model with spaces", "low", null)));
         assertEquals("17006", ex.getCode());
     }
 
     @Test
     void resolveForCreate_for_codex_rejects_reasoning_effort_none() {
-        // MiniMax-M4 cannot disable thinking, so the descriptor never offers "none" for the Codex family.
+        // Thinking-capable freeform defaults never offer "none" for the Codex family.
         assertThrows(BizException.class, () ->
                 service.resolveForCreate(TENANT, create("CODEX_CLI", "platform", null, "none", null)));
     }
 
     @Test
-    void requireCompleteConfig_for_codex_keeps_model_and_reasoning_and_drops_the_context_window() {
+    void requireCompleteConfig_for_codex_keeps_legacy_and_freeform_models_and_drops_context_window() {
         when(executorDao.findById(9L)).thenReturn(executor(9L, "CODEX_CLI",
                 "{\"model\":\"MiniMax-M4\",\"reasoningEffort\":\"low\",\"contextWindow\":\"400000\","
                         + "\"memoryMode\":\"platform\"}", 2));
@@ -684,12 +753,14 @@ class ExecutorLaunchConfigServiceTest {
     @Test
     void readStoredConfig_for_codex_exposes_model_and_reasoning_but_no_context_window() {
         when(executorDao.findById(9L)).thenReturn(executor(9L, "CODEX_CLI",
-                "{\"model\":\"MiniMax-M4\",\"reasoningEffort\":\"high\",\"contextWindow\":\"400000\","
-                        + "\"memoryMode\":\"none\"}", 3));
+                "{\"model\":\"MiniMax-M2.7\",\"modelProvider\":\"minimax_cn\",\"modelWireProtocol\":\"openai\","
+                        + "\"reasoningEffort\":\"high\",\"contextWindow\":\"400000\",\"memoryMode\":\"none\"}", 3));
 
         ExecutorLaunchConfigVO vo = service.readStoredConfig(9L, TENANT);
 
-        assertEquals("MiniMax-M4", vo.getModel());
+        assertEquals("MiniMax-M2.7", vo.getModel());
+        assertEquals("minimax_cn", vo.getModelProvider());
+        assertEquals("openai", vo.getModelWireProtocol());
         assertEquals("high", vo.getReasoningEffort());
         assertNull(vo.getContextWindow());
         assertEquals("none", vo.getMemoryMode());
@@ -700,7 +771,8 @@ class ExecutorLaunchConfigServiceTest {
         ExecutorLaunchConfigService.LaunchConfig config = service.resolveForCreate(TENANT, null);
 
         assertEquals("platform", config.memoryMode);
-        assertNull(config.model);
+        assertEquals("MiniMax-M4", config.model);
+        assertEquals("minimax_cn", config.modelProvider);
     }
 
     // ---------- requireCompleteConfig：生成命令前读取 ----------

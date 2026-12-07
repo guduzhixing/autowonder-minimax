@@ -20,6 +20,10 @@ public class ExecutorLaunchConfigVO {
     private String workspaceRoot;
     private String daemonName;
     private Boolean debug;
+    private String modelProvider;
+    private String modelWireProtocol;
+    private String modelBaseUrl;
+    private Boolean injectModelEnv;
     private com.aliyun.autowonder.executor.ModelUpgradePolicy modelUpgradePolicy;
     private Integer version;
 }

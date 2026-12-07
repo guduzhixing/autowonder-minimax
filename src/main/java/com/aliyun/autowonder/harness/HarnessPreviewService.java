@@ -1,8 +1,10 @@
 package com.aliyun.autowonder.harness;
 
+import com.aliyun.autowonder.ai.provider.ModelProviderPreset;
 import com.aliyun.autowonder.common.error.BizException;
 import com.aliyun.autowonder.common.error.ErrorCode;
 import com.aliyun.autowonder.executor.ExecutorLaunchOptionsService;
+import com.aliyun.autowonder.executor.ExecutorProviderDescriptor;
 import com.aliyun.autowonder.executor.dto.ProviderModelCatalogItemVO;
 import com.aliyun.autowonder.executor.dto.ProviderModelCatalogVO;
 import com.aliyun.autowonder.json.JSON;
@@ -65,8 +67,10 @@ public class HarnessPreviewService {
         Map<String, String> variableValues = variableValues(template, args.get("variableValues"));
         Map<String, Object> overrides = overrides(args);
         String provider = ExecutorLaunchOptionsService.resolveProvider(clientKind);
-        ProviderModelCatalogVO effectiveCatalog = resolveCatalog(workspaceId, provider);
-        boolean staticCatalog = ExecutorLaunchOptionsService.isClaudeFamily(provider);
+        ExecutorProviderDescriptor descriptor = ExecutorProviderDescriptor.forProvider(provider);
+        boolean nonCatalog = descriptor != null
+                && descriptor.modelSource() != ExecutorProviderDescriptor.ModelSource.CATALOG;
+        ProviderModelCatalogVO effectiveCatalog = resolveCatalog(workspaceId, provider, descriptor);
         List<Map<String, Object>> conflicts = new ArrayList<>();
         List<Map<String, Object>> executors = new ArrayList<>();
         HarnessTemplateCatalog.ExecutorDefaults defaults = catalog.manifest().executorDefaults();
@@ -89,22 +93,37 @@ public class HarnessPreviewService {
             ProviderModelCatalogItemVO selected = null;
             String source = "LIVE_CATALOG";
             if (override != null) {
-                String modelId = String.valueOf(override.get("model"));
+                String modelId = String.valueOf(override.get("model")).trim();
                 selected = find(effectiveCatalog, modelId);
+                if (selected == null
+                        && descriptor != null
+                        && descriptor.modelSource() == ExecutorProviderDescriptor.ModelSource.FREEFORM
+                        && ModelProviderPreset.isValidModelId(modelId)) {
+                    selected = new ProviderModelCatalogItemVO(modelId, modelId);
+                }
                 source = "MODEL_OVERRIDE";
                 if (selected == null) {
                     conflicts.add(conflict("MODEL_OVERRIDE_UNAVAILABLE", agent.roleCode(), familyName,
-                            "覆盖模型 " + modelId + (staticCatalog ? " 不在静态目录中" : " 不在实时目录中")));
+                            "覆盖模型 " + modelId + (nonCatalog ? " 不在可用模型中" : " 不在实时目录中")));
                     continue;
                 }
-            } else if (staticCatalog) {
-                // 静态清单不按模板模型族匹配（族规则面向 Qoder 目录的标签/ID 前缀）：
-                // 与启动选项一致，默认冻结 MiniMax-M4，用户覆盖仍走上面的清单内校验。
-                selected = find(effectiveCatalog, ExecutorLaunchOptionsService.MINIMAX_DEFAULT_MODEL);
+            } else if (nonCatalog) {
+                String defaultModelId = descriptor.defaultModel();
+                if (defaultModelId == null && descriptor.defaultModelProvider() != null) {
+                    ModelProviderPreset preset = ModelProviderPreset.forId(descriptor.defaultModelProvider());
+                    defaultModelId = preset == null ? null : preset.defaultModel();
+                }
+                selected = defaultModelId == null ? null : find(effectiveCatalog, defaultModelId);
+                if (selected == null
+                        && defaultModelId != null
+                        && descriptor.modelSource() == ExecutorProviderDescriptor.ModelSource.FREEFORM
+                        && ModelProviderPreset.isValidModelId(defaultModelId)) {
+                    selected = new ProviderModelCatalogItemVO(defaultModelId, defaultModelId);
+                }
                 source = "STATIC_CATALOG";
                 if (selected == null) {
                     conflicts.add(conflict("MODEL_UNAVAILABLE", agent.roleCode(), familyName,
-                            "静态目录中没有默认模型 " + ExecutorLaunchOptionsService.MINIMAX_DEFAULT_MODEL));
+                            "静态目录中没有默认模型 " + defaultModelId));
                     continue;
                 }
             } else {
@@ -115,7 +134,7 @@ public class HarnessPreviewService {
                     continue;
                 }
             }
-            executors.add(executor(agent.roleCode(), agent.name(), clientKind, familyName, selected, source,
+            executors.add(executor(agent.roleCode(), agent.name(), clientKind, descriptor, familyName, selected, source,
                     resolvedAt, defaults));
         }
 
@@ -239,9 +258,20 @@ public class HarnessPreviewService {
         return JSON.parseObject(snapshot.getContentJson());
     }
 
-    private Map<String, Object> executor(String roleCode, String agentName, String clientKind, String familyName,
+    private Map<String, Object> executor(String roleCode, String agentName, String clientKind,
+            ExecutorProviderDescriptor descriptor, String familyName,
             ProviderModelCatalogItemVO model, String source, String resolvedAt,
             HarnessTemplateCatalog.ExecutorDefaults defaults) {
+        String contextWindow = defaults.contextWindow();
+        if (descriptor != null && !descriptor.contextWindows().isEmpty()
+                && (contextWindow == null || !descriptor.contextWindows().contains(contextWindow))) {
+            contextWindow = descriptor.defaultContextWindow();
+        }
+        String reasoningEffort = defaults.reasoningEffort();
+        if (descriptor != null && !descriptor.reasoningEfforts().isEmpty()
+                && (reasoningEffort == null || !descriptor.reasoningEfforts().contains(reasoningEffort))) {
+            reasoningEffort = descriptor.reasoningEfforts().get(0);
+        }
         Map<String, Object> executor = new LinkedHashMap<>();
         executor.put("roleCode", roleCode);
         executor.put("agentName", agentName);
@@ -252,8 +282,8 @@ public class HarnessPreviewService {
         executor.put("modelFamily", familyName);
         executor.put("modelSource", source);
         executor.put("modelResolvedAt", resolvedAt);
-        executor.put("contextWindow", defaults.contextWindow());
-        executor.put("reasoningEffort", defaults.reasoningEffort());
+        executor.put("contextWindow", contextWindow);
+        executor.put("reasoningEffort", reasoningEffort);
         executor.put("maxConcurrentDispatches", defaults.maxConcurrentDispatches());
         executor.put("memoryMode", defaults.memoryMode());
         return executor;
@@ -333,16 +363,17 @@ public class HarnessPreviewService {
     }
 
     /**
-     * Claude 家族没有实时目录：用 ExecutorLaunchOptionsService 的静态 MiniMax 清单构造等价目录，
-     * 让预检与启动选项共用同一口径；其余 provider 仍走实时目录（缺失时返回 null，由调用方报冲突）。
+     * 非目录型执行器（FREEFORM/STATIC）没有实时目录：从模型提供商预设或静态列表构造建议目录；
+     * CATALOG 执行器仍走实时目录（缺失时返回 null，由调用方报冲突）。
      */
-    private ProviderModelCatalogVO resolveCatalog(long workspaceId, String provider) {
-        if (!ExecutorLaunchOptionsService.isClaudeFamily(provider)) {
+    private ProviderModelCatalogVO resolveCatalog(long workspaceId, String provider,
+            ExecutorProviderDescriptor descriptor) {
+        if (descriptor == null || descriptor.modelSource() == ExecutorProviderDescriptor.ModelSource.CATALOG) {
             return launchOptions.liveCatalog(workspaceId, provider);
         }
         ProviderModelCatalogVO staticCatalog = new ProviderModelCatalogVO();
         staticCatalog.setProvider(provider);
-        staticCatalog.setModels(ExecutorLaunchOptionsService.claudeModels().stream()
+        staticCatalog.setModels(descriptor.suggestedModelOptions().stream()
                 .map(option -> new ProviderModelCatalogItemVO(option.getValue(), option.getLabel()))
                 .toList());
         return staticCatalog;

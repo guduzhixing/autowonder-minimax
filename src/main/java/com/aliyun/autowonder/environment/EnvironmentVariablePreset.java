@@ -8,7 +8,14 @@ import com.aliyun.autowonder.common.i18n.SystemLabelKeys;
  */
 public enum EnvironmentVariablePreset {
     QODER("qoder", "QODER_PERSONAL_ACCESS_TOKEN", SystemLabelKeys.ENV_PRESET_QODER),
-    QODER_CN("qodercn", "QODERCN_PERSONAL_ACCESS_TOKEN", SystemLabelKeys.ENV_PRESET_QODER_CN);
+    QODER_CN("qodercn", "QODERCN_PERSONAL_ACCESS_TOKEN", SystemLabelKeys.ENV_PRESET_QODER_CN),
+    MINIMAX_API_KEY("minimax_api_key", "MINIMAX_API_KEY", SystemLabelKeys.ENV_PRESET_MINIMAX_API_KEY),
+    ANTHROPIC_AUTH_TOKEN("anthropic_auth_token", "ANTHROPIC_AUTH_TOKEN", SystemLabelKeys.ENV_PRESET_ANTHROPIC_AUTH_TOKEN),
+    ANTHROPIC_API_KEY("anthropic_api_key", "ANTHROPIC_API_KEY", SystemLabelKeys.ENV_PRESET_ANTHROPIC_API_KEY),
+    ANTHROPIC_BASE_URL("anthropic_base_url", "ANTHROPIC_BASE_URL", SystemLabelKeys.ENV_PRESET_ANTHROPIC_BASE_URL),
+    ANTHROPIC_MODEL("anthropic_model", "ANTHROPIC_MODEL", SystemLabelKeys.ENV_PRESET_ANTHROPIC_MODEL),
+    OPENAI_API_KEY("openai_api_key", "OPENAI_API_KEY", SystemLabelKeys.ENV_PRESET_OPENAI_API_KEY),
+    OPENAI_BASE_URL("openai_base_url", "OPENAI_BASE_URL", SystemLabelKeys.ENV_PRESET_OPENAI_BASE_URL);
 
     private final String key;
     private final String variableName;

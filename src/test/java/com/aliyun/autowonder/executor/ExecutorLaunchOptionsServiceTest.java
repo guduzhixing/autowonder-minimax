@@ -130,29 +130,38 @@ class ExecutorLaunchOptionsServiceTest {
 
     @Test
     void launchOptionsRejectsClientKindsTheCreateFormHides() {
-        for (String clientKind : new String[]{"CURSOR_CLI", "QODER_WEB", null, " "}) {
+        for (String clientKind : new String[]{"CURSOR_CLI", "GEMINI_CLI", "QODER_WEB", null, " "}) {
             BizException ex = assertThrows(BizException.class, () -> service.launchOptions(WORKSPACE, clientKind),
                     String.valueOf(clientKind));
             assertEquals("27003", ex.getCode(), String.valueOf(clientKind));
-            assertTrue(ex.getMessage().contains("clientKind 仅支持 CLAUDE_CODE/QODER_CLI/QODER_CN_CLI/CODEX_CLI"), ex.getMessage());
+            assertTrue(ex.getMessage().contains("clientKind 仅支持 CLAUDE_CODE/QODER_CLI/QODER_CN_CLI/CODEX_CLI/OPENCODE"),
+                    ex.getMessage());
         }
         verify(modelCatalogService, never()).read(anyLong(), anyString());
     }
 
     @Test
-    void launchOptionsForClaudeCodeOfferMiniMaxModelsWithoutTouchingTheCatalog() {
+    void launchOptionsForClaudeCodeOfferFreeformSuggestionsAndProviderMetadata() {
         ExecutorLaunchOptionsVO vo = service.launchOptions(WORKSPACE, "CLAUDE_CODE");
 
         assertEquals("CLAUDE_CODE", vo.getClientKind());
         assertEquals("claude", vo.getProvider());
-        assertEquals(List.of("MiniMax-M4", "MiniMax-M3.1-Flash"), values(vo.getModels()));
+        assertEquals(List.of("MiniMax-M4", "MiniMax-M3.1-Flash", "MiniMax-M2.7", "MiniMax-M2.7-highspeed",
+                "MiniMax-M2.5", "MiniMax-M2.5-highspeed", "MiniMax-M2.1"), values(vo.getModels()));
         assertEquals("MiniMax-M4", vo.getDefaultModel());
         assertEquals("MiniMax-M4", vo.getDefaultCreateModel());
         assertEquals("medium", vo.getDefaultReasoningEffort());
         assertEquals("1000000", vo.getDefaultContextWindow());
         assertEquals("platform", vo.getDefaultMemoryMode());
         assertNull(vo.getModelCatalogLastSuccessfulAt());
-        // MiniMax-M4 cannot disable thinking, so "none" is never offered for the Claude family.
+        assertEquals("FREEFORM", vo.getModelSource());
+        assertTrue(vo.isAllowCustomModel());
+        assertTrue(vo.isPersistsModel());
+        assertTrue(vo.isSupportsModelProvider());
+        assertEquals("anthropic", vo.getDefaultWireProtocol());
+        assertEquals("minimax_cn", vo.getDefaultModelProvider());
+        assertEquals(5, vo.getModelProviders().size());
+        assertFalse(vo.getLaunchArgPolicy().isModel());
         assertEquals(List.of("max", "xhigh", "high", "medium", "low"), values(vo.getReasoningEfforts()));
         assertEquals(List.of("1000000", "400000", "260000"), values(vo.getContextWindows()));
         verify(modelCatalogService, never()).read(anyLong(), anyString());
@@ -182,35 +191,54 @@ class ExecutorLaunchOptionsServiceTest {
 
     @Test
     void creatableClientKindsOfferClaudeCodeFirstThenTheQoderCliFamily() {
-        assertEquals(List.of("CLAUDE_CODE", "QODER_CLI", "QODER_CN_CLI", "CODEX_CLI"),
+        assertEquals(List.of("CLAUDE_CODE", "QODER_CLI", "QODER_CN_CLI", "CODEX_CLI", "OPENCODE"),
                 ExecutorLaunchOptionsService.creatableClientKindValues());
-        assertEquals(List.of("Claude Code", "Qoder CLI", "Qoder CLI CN", "Codex CLI"),
+        assertEquals(List.of("Claude Code", "Qoder CLI", "Qoder CLI CN", "Codex CLI", "OpenCode"),
                 ExecutorLaunchOptionsService.creatableClientKinds().stream()
                         .map(SelectOptionVO::getLabel).toList());
-        assertEquals("Claude Code 执行器（MiniMax 模型）",
+        assertEquals("Claude Code 执行器",
                 ExecutorLaunchOptionsService.creatableClientKinds().get(0).getDescription());
         assertEquals("国际版 Qoder CLI 执行器",
                 ExecutorLaunchOptionsService.creatableClientKinds().get(1).getDescription());
-        assertEquals("Codex CLI 执行器（MiniMax 模型）",
+        assertEquals("Codex CLI 执行器",
                 ExecutorLaunchOptionsService.creatableClientKinds().get(3).getDescription());
+        assertEquals("OpenCode 执行器",
+                ExecutorLaunchOptionsService.creatableClientKinds().get(4).getDescription());
     }
 
     @Test
-    void launchOptionsForCodexOfferMiniMaxModelsWithoutTouchingTheCatalog() {
-        ExecutorLaunchOptionsVO vo = service.launchOptions(WORKSPACE, "CODEX_CLI");
+    void launchOptionsForCodexAndOpenCodeOfferFreeformSuggestionsAndProviderMetadata() {
+        ExecutorLaunchOptionsVO codex = service.launchOptions(WORKSPACE, "CODEX_CLI");
 
-        assertEquals("CODEX_CLI", vo.getClientKind());
-        assertEquals("codex", vo.getProvider());
-        assertEquals(List.of("MiniMax-M4", "MiniMax-M3.1-Flash"), values(vo.getModels()));
-        assertEquals("MiniMax-M4", vo.getDefaultModel());
-        assertEquals("MiniMax-M4", vo.getDefaultCreateModel());
-        assertEquals("medium", vo.getDefaultReasoningEffort());
-        assertEquals("1000000", vo.getDefaultContextWindow());
-        assertEquals("platform", vo.getDefaultMemoryMode());
-        assertNull(vo.getModelCatalogLastSuccessfulAt());
-        // MiniMax-M4 cannot disable thinking, so "none" is never offered for the Codex family either.
-        assertEquals(List.of("max", "xhigh", "high", "medium", "low"), values(vo.getReasoningEfforts()));
-        assertEquals(List.of("1000000", "400000", "260000"), values(vo.getContextWindows()));
+        assertEquals("CODEX_CLI", codex.getClientKind());
+        assertEquals("codex", codex.getProvider());
+        assertEquals(List.of("MiniMax-M4", "MiniMax-M3.1-Flash", "MiniMax-M2.7", "MiniMax-M2.7-highspeed",
+                "MiniMax-M2.5", "MiniMax-M2.5-highspeed", "MiniMax-M2.1"), values(codex.getModels()));
+        assertEquals("MiniMax-M4", codex.getDefaultModel());
+        assertEquals("MiniMax-M4", codex.getDefaultCreateModel());
+        assertEquals("medium", codex.getDefaultReasoningEffort());
+        assertEquals("1000000", codex.getDefaultContextWindow());
+        assertEquals("platform", codex.getDefaultMemoryMode());
+        assertNull(codex.getModelCatalogLastSuccessfulAt());
+        assertEquals("FREEFORM", codex.getModelSource());
+        assertTrue(codex.isAllowCustomModel());
+        assertTrue(codex.isSupportsModelProvider());
+        assertEquals("openai", codex.getDefaultWireProtocol());
+        assertEquals("minimax_cn", codex.getDefaultModelProvider());
+        assertTrue(codex.getLaunchArgPolicy().isModel());
+        assertTrue(codex.getLaunchArgPolicy().isReasoningEffort());
+        assertFalse(codex.getLaunchArgPolicy().isContextWindow());
+
+        ExecutorLaunchOptionsVO opencode = service.launchOptions(WORKSPACE, "OPENCODE");
+        assertEquals("OPENCODE", opencode.getClientKind());
+        assertEquals("opencode", opencode.getProvider());
+        assertEquals("FREEFORM", opencode.getModelSource());
+        assertTrue(opencode.isSupportsModelProvider());
+        assertEquals("openai", opencode.getDefaultWireProtocol());
+        assertEquals("minimax_cn", opencode.getDefaultModelProvider());
+        assertFalse(opencode.getLaunchArgPolicy().isModel());
+        assertEquals(List.of("max", "xhigh", "high", "medium", "low"), values(codex.getReasoningEfforts()));
+        assertEquals(List.of("1000000", "400000", "260000"), values(codex.getContextWindows()));
         verify(modelCatalogService, never()).read(anyLong(), anyString());
     }
 

@@ -28,6 +28,13 @@ class SystemLabelKeysTest {
         assertTrue(SystemLabelKeys.isRegistered(SystemLabelKeys.STATUS_TRANSITION_CANCEL));
         assertTrue(SystemLabelKeys.isRegistered(SystemLabelKeys.ENV_PRESET_QODER));
         assertTrue(SystemLabelKeys.isRegistered(SystemLabelKeys.ENV_PRESET_QODER_CN));
+        assertTrue(SystemLabelKeys.isRegistered(SystemLabelKeys.ENV_PRESET_MINIMAX_API_KEY));
+        assertTrue(SystemLabelKeys.isRegistered(SystemLabelKeys.ENV_PRESET_ANTHROPIC_AUTH_TOKEN));
+        assertTrue(SystemLabelKeys.isRegistered(SystemLabelKeys.ENV_PRESET_ANTHROPIC_API_KEY));
+        assertTrue(SystemLabelKeys.isRegistered(SystemLabelKeys.ENV_PRESET_ANTHROPIC_BASE_URL));
+        assertTrue(SystemLabelKeys.isRegistered(SystemLabelKeys.ENV_PRESET_ANTHROPIC_MODEL));
+        assertTrue(SystemLabelKeys.isRegistered(SystemLabelKeys.ENV_PRESET_OPENAI_API_KEY));
+        assertTrue(SystemLabelKeys.isRegistered(SystemLabelKeys.ENV_PRESET_OPENAI_BASE_URL));
     }
 
     @Test

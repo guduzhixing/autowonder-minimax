@@ -1,5 +1,6 @@
 package com.aliyun.autowonder.executor;
 
+import com.aliyun.autowonder.ai.provider.ModelProviderPreset;
 import com.aliyun.autowonder.executor.dto.SelectOptionVO;
 
 import java.util.LinkedHashMap;
@@ -14,8 +15,9 @@ import java.util.Map;
  * matching frontend registration); the launch-options, launch-config, launch-command, dispatch model-selection
  * and catalog services all read their per-family behaviour from here instead of branching on family predicates.
  *
- * <p>The registry also carries kinds that are recognised but not creatable (CURSOR_CLI): historical rows with
- * such a kind still resolve a provider, but the create form never offers them.
+ * <p>The registry also carries kinds that are recognised but not creatable by default (GEMINI_CLI, CURSOR_CLI):
+ * historical rows with such a kind still resolve a provider, and deployments can toggle creatable kinds via
+ * {@code autowonder.executor.creatable-kinds}.
  */
 public record ExecutorProviderDescriptor(
         String clientKind,
@@ -33,7 +35,10 @@ public record ExecutorProviderDescriptor(
         List<String> reasoningEfforts,
         LaunchArgPolicy launchArgPolicy,
         boolean catalogFeature,
-        boolean creatable) {
+        boolean creatable,
+        boolean supportsModelProvider,
+        String defaultWireProtocol,
+        String defaultModelProvider) {
 
     /** Where a family's model ids come from. */
     public enum ModelSource {
@@ -65,47 +70,62 @@ public record ExecutorProviderDescriptor(
     private static final List<String> ALL_REASONING_EFFORTS =
             List.of("max", "xhigh", "high", "medium", "low", "none");
     /**
-     * MiniMax-backed families never offer reasoning effort {@code none}: MiniMax-M4 rejects disabled thinking,
-     * so the lowest usable level is {@code low}.
+     * Thinking-capable freeform executors default to reasoning levels without {@code none}.
      */
     private static final List<String> REASONING_EFFORTS_WITHOUT_NONE =
             List.of("max", "xhigh", "high", "medium", "low");
-    private static final List<SelectOptionVO> MINIMAX_MODELS = List.of(
-            SelectOptionVO.of("MiniMax-M4", "MiniMax-M4"),
-            SelectOptionVO.of("MiniMax-M3.1-Flash", "MiniMax-M3.1-Flash"));
 
     private static final List<ExecutorProviderDescriptor> REGISTRY = List.of(
             new ExecutorProviderDescriptor("CLAUDE_CODE", "claude",
                     "Claude Code", "executor.option.client.claude_code.label",
-                    "executor.option.client.claude_code.description", "Claude Code 执行器（MiniMax 模型）",
-                    ModelSource.STATIC, MINIMAX_MODELS, "MiniMax-M4", "MiniMax-M4",
+                    "executor.option.client.claude_code.description", "Claude Code 执行器",
+                    ModelSource.FREEFORM, List.of(), "MiniMax-M4", "MiniMax-M4",
                     ALL_CONTEXT_WINDOWS, "1000000", REASONING_EFFORTS_WITHOUT_NONE,
-                    LaunchArgPolicy.NONE, false, true),
+                    LaunchArgPolicy.NONE, false, true,
+                    true, "anthropic", "minimax_cn"),
             new ExecutorProviderDescriptor("QODER_CLI", "qoder",
                     "Qoder CLI", "executor.option.client.qoder_cli.label",
                     "executor.option.client.qoder_cli.description", "国际版 Qoder CLI 执行器",
                     ModelSource.CATALOG, List.of(), "qmodel_latest", "auto",
                     ALL_CONTEXT_WINDOWS, "260000", ALL_REASONING_EFFORTS,
-                    LaunchArgPolicy.FULL, true, true),
+                    LaunchArgPolicy.FULL, true, true,
+                    false, null, null),
             new ExecutorProviderDescriptor("QODER_CN_CLI", "qodercn",
                     "Qoder CLI CN", "executor.option.client.qoder_cn_cli.label",
                     "executor.option.client.qoder_cn_cli.description", "国内版 Qoder CLI 执行器",
                     ModelSource.CATALOG, List.of(), "qmodel_latest", "auto",
                     ALL_CONTEXT_WINDOWS, "260000", ALL_REASONING_EFFORTS,
-                    LaunchArgPolicy.FULL, true, true),
+                    LaunchArgPolicy.FULL, true, true,
+                    false, null, null),
             new ExecutorProviderDescriptor("CODEX_CLI", "codex",
                     "Codex CLI", "executor.option.client.codex_cli.label",
-                    "executor.option.client.codex_cli.description", "Codex CLI 执行器（MiniMax 模型）",
-                    ModelSource.STATIC, MINIMAX_MODELS, "MiniMax-M4", "MiniMax-M4",
+                    "executor.option.client.codex_cli.description", "Codex CLI 执行器",
+                    ModelSource.FREEFORM, List.of(), "MiniMax-M4", "MiniMax-M4",
                     ALL_CONTEXT_WINDOWS, "1000000", REASONING_EFFORTS_WITHOUT_NONE,
-                    LaunchArgPolicy.MODEL_AND_REASONING, false, true),
+                    LaunchArgPolicy.MODEL_AND_REASONING, false, true,
+                    true, "openai", "minimax_cn"),
+            new ExecutorProviderDescriptor("OPENCODE", "opencode",
+                    "OpenCode", "executor.option.client.opencode.label",
+                    "executor.option.client.opencode.description", "OpenCode 执行器",
+                    ModelSource.FREEFORM, List.of(), "MiniMax-M4", "MiniMax-M4",
+                    ALL_CONTEXT_WINDOWS, "1000000", REASONING_EFFORTS_WITHOUT_NONE,
+                    LaunchArgPolicy.NONE, false, true,
+                    true, "openai", "minimax_cn"),
+            new ExecutorProviderDescriptor("GEMINI_CLI", "gemini",
+                    "Gemini CLI", "executor.option.client.gemini_cli.label",
+                    "executor.option.client.gemini_cli.description", "Gemini CLI 执行器",
+                    ModelSource.FREEFORM, List.of(), null, null,
+                    ALL_CONTEXT_WINDOWS, "1000000", ALL_REASONING_EFFORTS,
+                    LaunchArgPolicy.NONE, false, false,
+                    true, "openai", "custom"),
             // Recognised for historical rows only; never offered by the create form.
             new ExecutorProviderDescriptor("CURSOR_CLI", "cursor",
                     "Cursor CLI", "executor.option.client.cursor_cli.label",
                     "executor.option.client.cursor_cli.description", "Cursor CLI 执行器",
                     ModelSource.FREEFORM, List.of(), null, null,
                     ALL_CONTEXT_WINDOWS, "260000", ALL_REASONING_EFFORTS,
-                    LaunchArgPolicy.NONE, false, false));
+                    LaunchArgPolicy.NONE, false, false,
+                    false, null, null));
 
     private static final Map<String, ExecutorProviderDescriptor> BY_CLIENT_KIND;
     private static final Map<String, ExecutorProviderDescriptor> BY_PROVIDER;
@@ -158,5 +178,24 @@ public record ExecutorProviderDescriptor(
     public List<SelectOptionVO> staticModelOptions() {
         return staticModels.stream()
                 .map(option -> SelectOptionVO.of(option.getValue(), option.getLabel())).toList();
+    }
+
+    /** Whether this client kind persists a configured model id in {@code launch_config}. */
+    public boolean persistsModel() {
+        return launchArgPolicy.model() || supportsModelProvider;
+    }
+
+    /** Whether freeform custom model ids are accepted without catalog membership checks. */
+    public boolean allowsCustomModel() {
+        return modelSource == ModelSource.FREEFORM;
+    }
+
+    /** Suggested model options sourced from the descriptor's default model provider preset for FREEFORM kinds. */
+    public List<SelectOptionVO> suggestedModelOptions() {
+        if (modelSource == ModelSource.FREEFORM) {
+            ModelProviderPreset preset = ModelProviderPreset.forId(defaultModelProvider);
+            return preset == null ? List.of() : preset.suggestedModelOptions();
+        }
+        return staticModelOptions();
     }
 }

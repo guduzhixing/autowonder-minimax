@@ -169,4 +169,29 @@ class ExecutorControllerTest {
 
         verifyNoInteractions(updateService);
     }
+
+    @Test
+    void newDiscoveryEndpointsReturnLaunchOptionsModelProvidersAndClientKinds() {
+        var optionsService = new ExecutorLaunchOptionsService(mock(ProviderModelCatalogService.class));
+        ExecutorController controller = controller();
+        controller.setExecutorLaunchOptionsService(optionsService);
+        AutoWonderContext.get().setCurrentWorkspaceId(100L);
+        AutoWonderContext.get().setUserId(10000L);
+
+        var options = controller.getLaunchOptions("CLAUDE_CODE").getData();
+        assertEquals("CLAUDE_CODE", options.getClientKind());
+        assertEquals("FREEFORM", options.getModelSource());
+        assertEquals("minimax_cn", options.getDefaultModelProvider());
+
+        var providers = controller.listModelProviders().getData();
+        assertEquals(List.of("minimax_cn", "minimax_global", "anthropic", "openai", "custom"),
+                providers.stream().map(com.aliyun.autowonder.executor.dto.ModelProviderPresetVO::getId).toList());
+
+        var kinds = controller.listExecutorClientKinds().getData();
+        assertEquals(7, kinds.size());
+        assertEquals("CLAUDE_CODE", kinds.get(0).getClientKind());
+        assertEquals(true, kinds.get(0).isCreatable());
+        assertEquals("GEMINI_CLI", kinds.get(5).getClientKind());
+        assertEquals(false, kinds.get(5).isCreatable());
+    }
 }

@@ -1,5 +1,6 @@
 package com.aliyun.autowonder.mcp;
 
+import com.aliyun.autowonder.ai.provider.ModelProviderPreset;
 import com.aliyun.autowonder.json.JSON;
 import com.aliyun.autowonder.access.WorkspaceAccessLevel;
 import com.aliyun.autowonder.access.WorkspaceDomain;
@@ -954,6 +955,10 @@ public class McpToolService {
     }
 
     public List<McpToolVO> listTools() {
+        List<String> creatableKinds = executorLaunchOptionsService != null
+                ? executorLaunchOptionsService.effectiveCreatableClientKindValues()
+                : ExecutorLaunchOptionsService.creatableClientKindValues();
+        String creatableKindsText = String.join(", ", creatableKinds);
         return List.of(
                 tool(LIST_PROJECTS, "List the AutoWonder workspaces you can access, with your access level in each. Call this first to discover the workspaceId required by workspace-scoped tools.", schema()),
                 tool(GET_CURRENT_USER, "Get the personal profile of the credential owner: userId, username, "
@@ -1797,33 +1802,32 @@ public class McpToolService {
                         schema(required("id"),
                                 prop("id", "integer", "Required. Executor id."))),
                 tool(LIST_EXECUTOR_CLIENT_KINDS, "List the executor client kinds an operator may create. "
-                        + "CLAUDE_CODE (the default) and the Qoder CLI family are offered, exactly like the executor "
-                        + "page's create dialog; legacy kinds such as CODEX_CLI still appear in "
-                        + "autowonder.list_executors but cannot be created.",
+                        + "Supported creatable kinds are configured server-side (" + creatableKindsText + "); "
+                        + "historical non-creatable kinds still appear in autowonder.list_executors.",
                         schema()),
                 tool(GET_EXECUTOR_LAUNCH_OPTIONS, "Get every selectable launch value the executor page offers for one "
-                        + "client kind: models (from the live provider catalog, or the built-in list while no snapshot "
-                        + "exists yet), reasoning efforts, context windows, memory modes, and the defaults each form "
-                        + "pre-fills. Values are assembled server-side, so never hardcode them.",
+                        + "client kind: models (from the live provider catalog, or provider suggestions / built-in list), "
+                        + "reasoning efforts, context windows, memory modes, supported model providers, and the defaults "
+                        + "each form pre-fills. Values are assembled server-side, so never hardcode them.",
                         schema(required("clientKind"),
-                                enumProp("clientKind", ExecutorLaunchOptionsService.creatableClientKindValues(),
-                                        "Required. Executor client kind; CLAUDE_CODE, QODER_CLI and QODER_CN_CLI are supported."))),
+                                enumProp("clientKind", creatableKinds,
+                                        "Required. Executor client kind; supported values: " + creatableKindsText + "."))),
                 tool(CREATE_EXECUTOR, "Create an executor for a digital worker and persist its launch config. "
                         + "Administrators also receive the one-time plaintext token; other callers get token=null and "
                         + "ask an administrator to fetch it with autowonder.get_executor_token. Validation and "
-                        + "defaults match the executor page's create "
-                        + "dialog: agentId and name are required, clientKind is limited to CLAUDE_CODE, QODER_CLI "
-                        + "and QODER_CN_CLI, and "
-                        + "memoryMode, model, reasoningEffort and contextWindow are saved on the new row in the same "
-                        + "transaction. An omitted value takes the same default that dialog pre-fills; an id you pass "
-                        + "explicitly that the provider catalog no longer offers is rejected rather than silently "
-                        + "replaced. The response echoes exactly what was persisted, and "
+                        + "defaults match the executor page's create dialog: agentId and name are required, "
+                        + "clientKind is limited to " + creatableKindsText + ", and "
+                        + "memoryMode, model, reasoningEffort, contextWindow, and optional modelProvider/protocol/"
+                        + "baseUrl/injectModelEnv are saved on the new row in the same transaction. "
+                        + "An omitted value takes the same default that dialog pre-fills; an id you pass "
+                        + "explicitly that a catalog provider no longer offers is rejected rather than silently "
+                        + "replaced. The response echoes what was persisted, and "
                         + "autowonder.build_executor_launch_command reads those values back from the database.",
                         schema(required("agentId", "name", "clientKind"),
                                 prop("agentId", "integer", "Required. Owning digital worker id."),
                                 prop("name", "string", "Required. Executor name, e.g. dev-machine-01."),
-                                enumProp("clientKind", ExecutorLaunchOptionsService.creatableClientKindValues(),
-                                        "Required. Executor client kind; CLAUDE_CODE, QODER_CLI and QODER_CN_CLI can be created."),
+                                enumProp("clientKind", creatableKinds,
+                                        "Required. Executor client kind; supported values: " + creatableKindsText + "."),
                                 prop("maxConcurrentDispatches", "integer", "Optional. Integer from 1 to 10. Defaults to 5 on create; omitted updates preserve the current value. Use the new launch command to apply."),
                                 enumProp("memoryMode", ExecutorLaunchOptionsService.memoryModeValues(),
                                         "Optional. Memory mode to persist; defaults to platform, the value the page "
@@ -1834,7 +1838,15 @@ public class McpToolService {
                                                 + "default."),
                                 enumProp("contextWindow", ExecutorLaunchOptionsService.contextWindowValues(),
                                         "Optional. Context window to persist; defaults to the chosen model's "
-                                                + "default."))),
+                                                + "default."),
+                                enumProp("modelProvider", ModelProviderPreset.ids(),
+                                        "Optional. Model provider preset id for provider-configurable executors."),
+                                enumProp("modelWireProtocol", List.of("anthropic", "openai"),
+                                        "Optional. Wire protocol supported by the selected modelProvider."),
+                                prop("modelBaseUrl", "string",
+                                        "Optional. Custom HTTP/HTTPS base URL override (required when modelProvider=custom)."),
+                                prop("injectModelEnv", "boolean",
+                                        "Optional. Whether the platform injects non-secret model/provider env vars to the daemon (default true)."))),
                 tool(GET_EXECUTOR_TOKEN, "Reveal an executor's plaintext connection token, the same value the page's "
                         + "eye icon shows. Requires workspace ADMIN. Treat it as a secret: anyone holding it can "
                         + "connect an executor as this digital worker.",
@@ -1862,9 +1874,8 @@ public class McpToolService {
                         + "explicitly instead of being substituted, and the response returns what the database now "
                         + "holds. Changing the config never restarts a running executor. Legacy executors created "
                         + "before client kinds were enforced have a missing kind: for those pass clientKind "
-                        + "(CLAUDE_CODE, QODER_CLI or QODER_CN_CLI) so the kind and the config are persisted together; "
-                        + "executors "
-                        + "that already have a kind refuse a different one.",
+                        + "(" + creatableKindsText + ") so the kind and the config are persisted together; "
+                        + "executors that already have a kind refuse a different one.",
                         schema(required("id", "version"),
                                 prop("id", "integer", "Required. Executor id."),
                                 objectProp("modelUpgradePolicy", modelUpgradePolicySchema(),
@@ -1872,20 +1883,27 @@ public class McpToolService {
                                 prop("version", "integer", "Required. Optimistic-lock version read from "
                                         + "autowonder.get_executor_launch_config; a stale version is a conflict."),
                                 prop("runtimeVersion", "string", "Optional. Pin a stable release version; pass an empty string to clear the pin and follow platform automatic upgrades. Omitted preserves the current version policy."),
-                                enumProp("clientKind", ExecutorLaunchOptionsService.creatableClientKindValues(),
-                                        "Optional. CLAUDE_CODE, QODER_CLI or QODER_CN_CLI, only for an executor whose "
-                                        + "client kind "
-                                        + "is missing (legacy rows created before client kinds were enforced); it is "
-                                        + "persisted with the config in the same write. Required for such executors "
+                                enumProp("clientKind", creatableKinds,
+                                        "Optional. " + creatableKindsText + ", only for an executor whose "
+                                        + "client kind is missing (legacy rows created before client kinds were enforced); "
+                                        + "it is persisted with the config in the same write. Required for such executors "
                                         + "and refused when it differs from the kind an executor already has."),
                                 prop("maxConcurrentDispatches", "integer", "Optional. Integer from 1 to 10. Defaults to 5 on create; omitted updates preserve the current value. Use the new launch command to apply."),
                                 enumProp("memoryMode", ExecutorLaunchOptionsService.memoryModeValues(),
                                         "Optional. Memory mode to persist; defaults to platform."),
                                 prop("model", "string", EXECUTOR_MODEL_DESCRIPTION),
                                 enumProp("reasoningEffort", ExecutorLaunchOptionsService.reasoningEffortValues(),
-                                        "Optional. Reasoning effort; ignored for non-Qoder executors."),
+                                        "Optional. Reasoning effort; ignored for executors without a reasoning effort flag."),
                                 enumProp("contextWindow", ExecutorLaunchOptionsService.contextWindowValues(),
-                                        "Optional. Context window; ignored for non-Qoder executors."))),
+                                        "Optional. Context window; ignored for executors without a context window flag."),
+                                enumProp("modelProvider", ModelProviderPreset.ids(),
+                                        "Optional. Model provider preset id for provider-configurable executors."),
+                                enumProp("modelWireProtocol", List.of("anthropic", "openai"),
+                                        "Optional. Wire protocol supported by the selected modelProvider."),
+                                prop("modelBaseUrl", "string",
+                                        "Optional. Custom HTTP/HTTPS base URL override (pass empty string to clear)."),
+                                prop("injectModelEnv", "boolean",
+                                        "Optional. Whether the platform injects non-secret model/provider env vars to the daemon."))),
                 tool(BUILD_EXECUTOR_LAUNCH_COMMAND, "Build the startup command for an existing executor, identical to "
                         + "what the executor page copies to the clipboard. The token, client kind, MCP address, "
                         + "runtime version and every launch value are resolved server-side from the executor's "
@@ -1961,7 +1979,7 @@ public class McpToolService {
                                 prop("templateId", "string", "Optional. Draft template id."),
                                 prop("version", "string", "Optional. Expected template version."),
                                 prop("sha256", "string", "Optional. Expected template digest."),
-                                enumProp("clientKind", ExecutorLaunchOptionsService.creatableClientKindValues(), "Required. Customer-selected client."),
+                                enumProp("clientKind", creatableKinds, "Required. Customer-selected client."),
                                 objectProp("variableValues", Map.of("type", "object", "additionalProperties", Map.of("type", "string")),
                                         "Required. All full template tokens mapped to final values."),
                                 objectProp("modelOverrides", Map.of("type", "object", "additionalProperties", true), "Optional role model overrides."),
@@ -1999,8 +2017,8 @@ public class McpToolService {
                                 prop("templateId", "string", "Optional. Template id; defaults to the draft's choice."),
                                 prop("version", "string", "Optional. Expected template version."),
                                 prop("sha256", "string", "Optional. Expected template digest."),
-                                enumProp("clientKind", ExecutorLaunchOptionsService.creatableClientKindValues(),
-                                        "Required. CLAUDE_CODE, QODER_CLI or QODER_CN_CLI; ask the customer, never infer it."),
+                                enumProp("clientKind", creatableKinds,
+                                        "Required. " + creatableKindsText + "; ask the customer, never infer it."),
                                 objectProp("variableValues", Map.of("type", "object", "additionalProperties",
                                                 Map.of("type", "string")),
                                         "Required. Complete mapping of declared full variable tokens to final values. "
@@ -3494,7 +3512,9 @@ public class McpToolService {
             }
             case GET_EXECUTOR -> requireExecutorDependency(executorService)
                     .getDetail(requiredLong(safeArgs, "id"), context.workspaceId());
-            case LIST_EXECUTOR_CLIENT_KINDS -> ExecutorLaunchOptionsService.creatableClientKinds();
+            case LIST_EXECUTOR_CLIENT_KINDS -> executorLaunchOptionsService != null
+                    ? executorLaunchOptionsService.effectiveCreatableClientKinds()
+                    : ExecutorLaunchOptionsService.creatableClientKinds();
             case GET_EXECUTOR_LAUNCH_OPTIONS -> requireExecutorDependency(executorLaunchOptionsService)
                     .launchOptions(context.workspaceId(), requiredString(safeArgs, "clientKind"));
             case CREATE_EXECUTOR -> createExecutor(context, safeArgs);
@@ -3634,6 +3654,10 @@ public class McpToolService {
         request.setModel(str(args, "model"));
         request.setReasoningEffort(str(args, "reasoningEffort"));
         request.setContextWindow(str(args, "contextWindow"));
+        request.setModelProvider(str(args, "modelProvider"));
+        request.setModelWireProtocol(str(args, "modelWireProtocol"));
+        request.setModelBaseUrl(str(args, "modelBaseUrl"));
+        request.setInjectModelEnv(optionalBool(args, "injectModelEnv"));
         IssuedExecutorVO issued = requireExecutorDependency(executorService)
                 .create(agentId, request, context.workspaceId(), context.userId());
         // 令牌等同机器凭据：非管理员凭据不下发，由管理员经 get_executor_token 单独获取。
@@ -3690,9 +3714,15 @@ public class McpToolService {
         request.setModel(str(args, "model"));
         request.setReasoningEffort(str(args, "reasoningEffort"));
         request.setContextWindow(str(args, "contextWindow"));
+        request.setModelProvider(str(args, "modelProvider"));
+        request.setModelWireProtocol(str(args, "modelWireProtocol"));
+        request.setModelBaseUrl(str(args, "modelBaseUrl"));
+        request.setInjectModelEnv(optionalBool(args, "injectModelEnv"));
         request.setRuntimeVersion(str(args, "runtimeVersion"));
         if (request.getModelUpgradePolicy() != null && java.util.Collections.disjoint(args.keySet(),
-                Set.of("clientKind", "memoryMode", "maxConcurrentDispatches", "model", "reasoningEffort", "contextWindow", "runtimeVersion"))) {
+                Set.of("clientKind", "memoryMode", "maxConcurrentDispatches", "model", "reasoningEffort",
+                        "contextWindow", "runtimeVersion", "modelProvider", "modelWireProtocol",
+                        "modelBaseUrl", "injectModelEnv"))) {
             return requireExecutorDependency(executorLaunchConfigService).updateModelUpgradePolicy(
                     requiredLong(args, "id"), context.workspaceId(), request, context.userId());
         }
@@ -5629,6 +5659,10 @@ public class McpToolService {
                 timestampProp("lastHeartbeat", "Most recent heartbeat time."),
                 timestampProp("lastStartedAt", "Client process startup time; reconnecting does not reset it. Null for older clients."),
                 nullableProp("version", "string", "Client runtime version."),
+                nullableProp("configuredModel", "string", "Configured model id from launch_config."),
+                nullableProp("modelProvider", "string", "Configured model provider preset id."),
+                nullableProp("modelWireProtocol", "string", "Configured model wire protocol."),
+                nullableProp("modelBaseUrl", "string", "Configured model base URL override."),
                 prop("restartSupported", "boolean", "Whether this online client supports remote restart."),
                 prop("updateRestartSupported", "boolean", "Whether this client supports release update and restart."),
                 timestampProp("gmtCreate", "Creation time."),
@@ -5648,29 +5682,53 @@ public class McpToolService {
 
     private Map<String, Object> executorLaunchOptionsSchema() {
         return schema(required("clientKind", "provider", "models", "reasoningEfforts", "contextWindows",
-                        "memoryModes", "defaultModel", "defaultCreateModel", "defaultReasoningEffort",
-                        "defaultContextWindow", "defaultMemoryMode"),
+                        "memoryModes", "defaultReasoningEffort", "defaultContextWindow", "defaultMemoryMode"),
                 prop("clientKind", "string", "Canonical client kind these options belong to."),
                 prop("provider", "string", "Runtime provider passed as --provider, for example qoder or qodercn."),
                 arrayProp("models", selectOptionSchema(),
                         "Selectable models: the live provider catalog when a snapshot exists, "
-                                + "otherwise the built-in list the page also falls back to."),
+                                + "provider suggestions for freeform kinds, or the built-in fallback list."),
                 arrayProp("reasoningEfforts", selectOptionSchema(), "Selectable reasoning efforts."),
                 arrayProp("contextWindows", selectOptionSchema(), "Selectable context windows."),
                 arrayProp("memoryModes", selectOptionSchema(), "Selectable memory modes."),
-                prop("defaultModel", "string", "Model pre-filled by the launch-command form."),
-                prop("defaultCreateModel", "string", "Model pre-filled by the create-executor form."),
+                nullableProp("defaultModel", "string", "Model pre-filled by the launch-command form."),
+                nullableProp("defaultCreateModel", "string", "Model pre-filled by the create-executor form."),
                 prop("defaultReasoningEffort", "string", "Reasoning effort pre-filled for defaultModel."),
                 prop("defaultContextWindow", "string", "Context window pre-filled by both forms."),
                 prop("defaultMemoryMode", "string", "Memory mode pre-filled by both forms."),
                 timestampProp("modelCatalogLastSuccessfulAt",
                         "When the live provider model catalog was last refreshed; "
-                                + "null while only the built-in list is known."));
+                                + "null while only the built-in list is known."),
+                prop("modelSource", "string", "Model source mode: CATALOG, STATIC, or FREEFORM."),
+                prop("allowCustomModel", "boolean", "Whether custom freeform model ids are allowed."),
+                objectProp("launchArgPolicy", schema(
+                        prop("model", "boolean", "Whether --model is passed on the CLI."),
+                        prop("reasoningEffort", "boolean", "Whether --reasoning-effort is passed on the CLI."),
+                        prop("contextWindow", "boolean", "Whether --context-window is passed on the CLI."),
+                        prop("tokenAware", "boolean", "Whether --token-aware-enable is passed on the CLI.")),
+                        "Launch argument policy for this client kind."),
+                prop("persistsModel", "boolean", "Whether this client kind persists model settings in launch_config."),
+                prop("supportsModelProvider", "boolean", "Whether model provider binding is supported."),
+                nullableProp("defaultWireProtocol", "string", "Default wire protocol when provider binding is supported."),
+                nullableProp("defaultModelProvider", "string", "Default model provider preset id."),
+                arrayProp("modelProviders", schema(
+                        prop("id", "string", "Provider preset id."),
+                        prop("label", "string", "Provider display label."),
+                        arrayProp("wireProtocols", Map.of("type", "string"), "Supported wire protocols."),
+                        prop("defaultWireProtocol", "string", "Default wire protocol."),
+                        nullableProp("anthropicBaseUrl", "string", "Default Anthropic base URL."),
+                        nullableProp("openaiBaseUrl", "string", "Default OpenAI base URL."),
+                        nullableProp("defaultModel", "string", "Default model id."),
+                        arrayProp("models", selectOptionSchema(), "Suggested models."),
+                        objectProp("credentialEnvVars", Map.of("type", "object", "additionalProperties", Map.of("type", "string")),
+                                "Credential environment variable names keyed by wire protocol."),
+                        prop("requiresBaseUrl", "boolean", "Whether a custom base URL is required."),
+                        prop("supportsPlanUsage", "boolean", "Whether plan usage polling is supported.")),
+                        "Available model provider presets when supportsModelProvider is true."));
     }
 
     private Map<String, Object> createdExecutorSchema() {
-        return schema(required("id", "agentId", "name", "clientKind", "memoryMode", "model",
-                        "reasoningEffort", "contextWindow"),
+        return schema(required("id", "agentId", "name", "clientKind", "memoryMode"),
                 prop("id", "integer", "New executor id."),
                 prop("agentId", "integer", "Owning digital worker id."),
                 prop("name", "string", "Executor name."),
@@ -5680,9 +5738,9 @@ public class McpToolService {
                 prop("clientKind", "string", "Canonical client kind."),
                 prop("memoryMode", "string", "Memory mode persisted on the new executor."),
                 prop("maxConcurrentDispatches", "integer", "Saved maximum concurrent dispatches."),
-                prop("model", "string", "Qoder model persisted on the new executor."),
-                prop("reasoningEffort", "string", "Reasoning effort persisted on the new executor."),
-                prop("contextWindow", "string", "Context window persisted on the new executor."));
+                nullableProp("model", "string", "Model id persisted on the new executor."),
+                nullableProp("reasoningEffort", "string", "Reasoning effort persisted on the new executor."),
+                nullableProp("contextWindow", "string", "Context window persisted on the new executor."));
     }
 
     /**
@@ -5713,6 +5771,10 @@ public class McpToolService {
                 nullableProp("workspaceRoot", "string", "Saved --workspace-root value; null leaves the directory unspecified."),
                 nullableProp("daemonName", "string", "Saved --name value; null uses the launcher default."),
                 nullableProp("debug", "boolean", "Whether the saved command enables --debug."),
+                nullableProp("modelProvider", "string", "Bound model provider preset id."),
+                nullableProp("modelWireProtocol", "string", "Bound model wire protocol."),
+                nullableProp("modelBaseUrl", "string", "Custom base URL override."),
+                nullableProp("injectModelEnv", "boolean", "Whether model/provider env vars are injected to the daemon."),
                 prop("version", "integer", "Optimistic-lock version to pass back to "
                         + "autowonder.update_executor_launch_config; 1 while nothing has been saved yet."));
     }
@@ -6249,6 +6311,13 @@ public class McpToolService {
             throw new BizException(ErrorCode.MCP_TOOL_ARGUMENT_INVALID);
         }
         return value;
+    }
+
+    private Boolean optionalBool(Map<String, Object> args, String key) {
+        if (!args.containsKey(key) || args.get(key) == null) {
+            return null;
+        }
+        return bool(args, key, false);
     }
 
     private boolean bool(Map<String, Object> args, String key, boolean defaultValue) {

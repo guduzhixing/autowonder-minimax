@@ -144,6 +144,8 @@ autowonder:
     max-candidates: 3
     failure-cooldown-seconds: 300
     worker-queue-capacity: 8
+  executor:
+    creatable-kinds: ${AUTOWONDER_EXECUTOR_CREATABLE_KINDS:}
   executor-update:
     scan-fixed-delay-ms: ${AUTOWONDER_EXECUTOR_UPDATE_SCAN_FIXED_DELAY_MS:60000}
   debug-log:
