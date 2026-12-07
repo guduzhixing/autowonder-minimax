@@ -110,6 +110,8 @@
   "owningAgent": "归属 Agent",
   "selectOwningAgent": "请选择归属 Agent",
   "clientKind": "客户端类型",
+  "kindOpenCode": "OpenCode",
+  "kindGeminiCli": "Gemini CLI",
   "selectType": "请选择类型",
   "maxConcurrent": "最大并发任务数",
   "concurrentValidation": "请输入 1 到 10 的整数",

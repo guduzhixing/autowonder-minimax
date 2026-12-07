@@ -1,5 +1,42 @@
 import { apiClient } from '@/shared/api/client';
 import { csvParam } from '@/shared/api/csvParam';
+import type { ModelProviderPresetVO, WireProtocol } from '@/features/modelProvider/types';
+
+export interface LaunchArgPolicyVO {
+  model: boolean;
+  reasoningEffort: boolean;
+  contextWindow: boolean;
+  tokenAware: boolean;
+}
+
+export interface ExecutorClientKindVO {
+  clientKind: string;
+  provider: string;
+  label: string;
+  labelKey?: string | null;
+  descriptionKey?: string | null;
+  creatable: boolean;
+  modelSource: 'CATALOG' | 'STATIC' | 'FREEFORM';
+  supportsModelProvider: boolean;
+  defaultWireProtocol: WireProtocol | null;
+  defaultModelProvider: string | null;
+  launchArgPolicy: LaunchArgPolicyVO;
+}
+
+export interface ExecutorLaunchOptionsVO {
+  clientKind: string;
+  provider: string;
+  modelSource: 'CATALOG' | 'STATIC' | 'FREEFORM';
+  allowCustomModel: boolean;
+  launchArgPolicy: LaunchArgPolicyVO;
+  persistsModel: boolean;
+  supportsModelProvider: boolean;
+  defaultWireProtocol: WireProtocol | null;
+  defaultModelProvider: string | null;
+  defaultModel: string | null;
+  models: ExecutorModelCatalogModel[];
+  modelProviders: ModelProviderPresetVO[];
+}
 
 export interface ExecutorVO {
   id: number;
@@ -18,6 +55,10 @@ export interface ExecutorVO {
   // 执行器心跳上报的当前底层模型 id（存 Redis），老客户端未上报时为 null；modelName 为服务端按模型目录解析出的显示名称。
   model?: string | null;
   modelName?: string | null;
+  configuredModel?: string | null;
+  modelProvider?: string | null;
+  modelWireProtocol?: WireProtocol | string | null;
+  modelBaseUrl?: string | null;
   gmtCreate: string;
   lastStartedAt?: string | null;
   restartSupported?: boolean;
@@ -88,6 +129,10 @@ export interface IssuedExecutorVO {
   memoryMode: string | null;
   maxConcurrentDispatches?: number | null;
   model: string | null;
+  modelProvider?: string | null;
+  modelWireProtocol?: WireProtocol | string | null;
+  modelBaseUrl?: string | null;
+  injectModelEnv?: boolean | null;
   reasoningEffort: string | null;
   contextWindow: string | null;
   configVersion: number | null;
@@ -99,6 +144,10 @@ export interface CreateExecutorRequest {
   memoryMode?: string | null;
   maxConcurrentDispatches?: number | null;
   model?: string | null;
+  modelProvider?: string | null;
+  modelWireProtocol?: WireProtocol | string | null;
+  modelBaseUrl?: string | null;
+  injectModelEnv?: boolean | null;
   reasoningEffort?: string | null;
   contextWindow?: string | null;
 }
@@ -126,6 +175,10 @@ export interface ModelUpgradePolicy {
 export interface ExecutorLaunchConfig {
   modelUpgradePolicy?: ModelUpgradePolicy | null;
   model: string | null;
+  modelProvider?: string | null;
+  modelWireProtocol?: WireProtocol | string | null;
+  modelBaseUrl?: string | null;
+  injectModelEnv?: boolean | null;
   reasoningEffort: string | null;
   contextWindow: string | null;
   memoryMode: string | null;
@@ -144,6 +197,10 @@ export interface UpdateExecutorLaunchConfigRequest {
   // 类型已存在的执行器后端只接受同名值（不同值拒绝），不会改写正常执行器的类型。
   clientKind?: string;
   model?: string | null;
+  modelProvider?: string | null;
+  modelWireProtocol?: WireProtocol | string | null;
+  modelBaseUrl?: string | null;
+  injectModelEnv?: boolean | null;
   reasoningEffort?: string | null;
   contextWindow?: string | null;
   memoryMode?: string | null;
@@ -166,6 +223,18 @@ export async function listExecutors(agentId?: number, squadIds?: number[]): Prom
 
 export async function getExecutorModelCatalog(provider: ExecutorModelCatalogProvider): Promise<ExecutorModelCatalog> {
   const resp = await apiClient.get<ExecutorModelCatalog>(`/api/executor-model-catalogs/${provider}`);
+  return resp.data;
+}
+
+export async function getExecutorLaunchOptions(clientKind: string): Promise<ExecutorLaunchOptionsVO> {
+  const resp = await apiClient.get<ExecutorLaunchOptionsVO>('/api/executors/launch-options', {
+    params: { clientKind },
+  });
+  return resp.data;
+}
+
+export async function getExecutorClientKinds(): Promise<ExecutorClientKindVO[]> {
+  const resp = await apiClient.get<ExecutorClientKindVO[]>('/api/executor-client-kinds');
   return resp.data;
 }
 

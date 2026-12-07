@@ -21,6 +21,7 @@
     "sdlc": "SDLC workflows",
     "statusTemplates": "Status templates",
     "integrations": "Integrations",
+    "aiSettings": "AI & Models",
     "members": "Members",
     "backups": "Project configuration backups",
     "environment": "Environment variables",

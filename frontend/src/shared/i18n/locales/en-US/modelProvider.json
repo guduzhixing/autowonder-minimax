@@ -1,0 +1,31 @@
+{
+  "provider": {
+    "minimax_cn": "MiniMax (China)",
+    "minimax_global": "MiniMax (Global)",
+    "anthropic": "Anthropic",
+    "openai": "OpenAI",
+    "custom": "Custom"
+  },
+  "protocol": {
+    "anthropic": "Anthropic Protocol",
+    "openai": "OpenAI Protocol"
+  },
+  "fields": {
+    "provider": "Model provider",
+    "providerPlaceholder": "Select model provider",
+    "wireProtocol": "Wire protocol",
+    "wireProtocolPlaceholder": "Select wire protocol",
+    "baseUrl": "API Base URL",
+    "baseUrlPlaceholder": "https://...",
+    "baseUrlDefaultHint": "Leave blank to use default: {{url}}",
+    "baseUrlCustomRequired": "Custom provider requires a Base URL starting with http:// or https://",
+    "baseUrlInvalid": "Enter a valid http:// or https:// URL (max 512 chars)",
+    "model": "Model",
+    "modelPlaceholder": "Select or type a model ID (e.g. MiniMax-M2.7)",
+    "modelRequired": "Select or enter a model ID",
+    "modelInvalid": "Model ID must start with a letter/digit and only contain . _ : / @ + -",
+    "injectModelEnv": "Inject model env vars",
+    "injectModelEnvHint": "Automatically provide Base URL and model env vars at runtime (no secrets; explicit env vars take precedence)",
+    "credentialHint": "Configure {{envVar}} in Environment Variables for authentication"
+  }
+}

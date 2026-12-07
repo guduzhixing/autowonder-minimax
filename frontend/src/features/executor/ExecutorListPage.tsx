@@ -14,11 +14,23 @@ import { AwStrokeIcon } from '@/shared/ui/AwStrokeIcon';
 import { CheckCircleFilled, CloseCircleFilled, InfoCircleFilled, EyeInvisibleOutlined, CodeSandboxOutlined, BugOutlined } from '@ant-design/icons';
 import { useQuery, useMutation, useQueryClient, keepPreviousData } from '@tanstack/react-query';
 import {
-  listExecutors, createExecutor, deleteExecutor, getExecutorToken, getExecutorModelCatalog, restartExecutor,
+  listExecutors, createExecutor, deleteExecutor, getExecutorToken, getExecutorModelCatalog,
+  getExecutorLaunchOptions, getExecutorClientKinds, restartExecutor,
   getExecutorLaunchConfig, updateExecutorLaunchConfig, buildExecutorLaunchCommand, previewExecutorLaunchCommand,
   saveExecutorLaunchCommand, applyExecutorLaunchCommand, type ExecutorRestartMode,
   updateExecutor, updateAllExecutors, getRuntimeAutoUpdate,
 } from './api';
+import { listModelProviders } from '@/features/modelProvider/api';
+import { ModelAutoComplete, ModelProviderFields } from '@/features/modelProvider/components/ModelProviderFields';
+import {
+  findModelProviderPreset,
+  getLocalizedProviderLabel,
+  isMiniMaxProvider,
+  isValidModelId,
+  MODEL_PROVIDER_PRESETS,
+  resolveSuggestedModels,
+} from '@/features/modelProvider/presets';
+import { MiniMaxPlanCard } from '@/features/minimaxPlan/MiniMaxPlanCard';
 import { listAgents, getAgent } from '@/features/agent/api';
 import type { Agent } from '@/features/agent/api';
 import { PlatformAgentStatusNotice } from '@/features/agent/PlatformAgentStatusNotice';
@@ -43,8 +55,9 @@ import {
 import {
   CREATABLE_CLIENT_KIND_ORDER,
   defaultLaunchOptionsForKind,
-  isStaticModelClientKind,
+  isMinimaxStaticModel,
   optionsForModel,
+  resolveClientKindCapabilities,
   resolveLaunchOptionsForKind,
   staticModelOptionsForClientKind,
 } from './executorOptions';
@@ -61,6 +74,8 @@ const CLIENT_KINDS: { value: string; label: string; color: string; icon: ReactNo
   { value: 'QODER_CLI', label: 'Qoder CLI', color: 'var(--aw-accent-text)', icon: <AwStrokeIcon name="code" size={18} /> },
   { value: 'CLAUDE_CODE', label: 'Claude Code', color: '#d4380d', icon: <RobotHeadIcon aria-hidden="true" /> },
   { value: 'CODEX_CLI', label: 'Codex CLI', color: '#13a8a8', icon: <CodeSandboxOutlined aria-hidden="true" /> },
+  { value: 'OPENCODE', label: i18n.t('executor:kindOpenCode'), color: '#722ed1', icon: <CodeSandboxOutlined aria-hidden="true" /> },
+  { value: 'GEMINI_CLI', label: i18n.t('executor:kindGeminiCli'), color: '#1677ff', icon: <CodeSandboxOutlined aria-hidden="true" /> },
   { value: 'CURSOR_CLI', label: 'Cursor CLI', color: 'var(--aw-text)', icon: <CodeSandboxOutlined aria-hidden="true" /> },
 ];
 
@@ -282,11 +297,19 @@ function CommandPreview({ text }: { text: string }) {
   );
 }
 
-function ClientKindSelect({ value, onChange }: { value?: string; onChange?: (v: string) => void }) {
+function ClientKindSelect({
+  value,
+  onChange,
+  options = CREATABLE_CLIENT_KINDS,
+}: {
+  value?: string;
+  onChange?: (v: string) => void;
+  options?: { value: string; label: string; color: string; icon: ReactNode }[];
+}) {
   const { t } = useTranslation('executor');
   return (
     <div role="group" aria-label={t('clientChoice')} style={{ display: 'flex', flexWrap: 'wrap', gap: 12 }}>
-      {CREATABLE_CLIENT_KINDS.map(({ value: v, label, color, icon }) => {
+      {options.map(({ value: v, label, color, icon }) => {
         const selected = value === v;
         return (
           <button
@@ -374,6 +397,10 @@ interface CreateExecutorFormValues {
   memoryMode: string;
   maxConcurrentDispatches: number;
   model?: string;
+  modelProvider?: string;
+  modelWireProtocol?: string;
+  modelBaseUrl?: string;
+  injectModelEnv?: boolean;
   reasoningEffort?: string;
   contextWindow?: string;
 }
@@ -384,6 +411,10 @@ interface StartupFormValues {
   memoryMode: string;
   maxConcurrentDispatches: number;
   model?: string;
+  modelProvider?: string;
+  modelWireProtocol?: string;
+  modelBaseUrl?: string;
+  injectModelEnv?: boolean;
   reasoningEffort?: string;
   contextWindow?: string;
 }
@@ -439,15 +470,71 @@ export function ExecutorListPage() {
   const [updateAllOpen, setUpdateAllOpen] = useState(false);
   const [updateAllResult, setUpdateAllResult] = useState<ExecutorUpdateAllResultVO | null>(null);
   const clientKind = Form.useWatch('clientKind', form);
+  const createModelProvider = Form.useWatch('modelProvider', form);
+  const startupModelProvider = Form.useWatch('modelProvider', startupForm);
   const qoderModel = Form.useWatch('model', form) ?? 'auto';
   const startupQoderModel = Form.useWatch('model', startupForm) ?? 'auto';
   // 历史缺类型执行器的模型参数由补选的表单类型驱动；正常执行器仍用列表记录里的类型
   const startupKindMissing = isClientKindMissing(startupTarget?.clientKind);
   const startupFormClientKind = Form.useWatch('clientKind', startupForm);
-  const startupQoderProvider = qoderProviderForClientKind(
-    startupKindMissing ? startupFormClientKind : startupTarget?.clientKind,
-  );
+  const startupEffectiveKind = startupKindMissing ? startupFormClientKind : startupTarget?.clientKind;
+  const startupQoderProvider = qoderProviderForClientKind(startupEffectiveKind);
   const createQoderProvider = createModalOpen ? qoderProviderForClientKind(clientKind) : undefined;
+
+  const clientKindsQuery = useQuery({
+    queryKey: ['executor-client-kinds'],
+    queryFn: getExecutorClientKinds,
+    retry: false,
+  });
+  const modelProvidersQuery = useQuery({
+    queryKey: ['model-providers'],
+    queryFn: listModelProviders,
+    retry: false,
+  });
+  const createLaunchOptionsQuery = useQuery({
+    queryKey: ['executor-launch-options', clientKind],
+    queryFn: () => getExecutorLaunchOptions(clientKind),
+    enabled: createModalOpen && Boolean(clientKind),
+    retry: false,
+  });
+  const startupLaunchOptionsQuery = useQuery({
+    queryKey: ['executor-launch-options', startupEffectiveKind],
+    queryFn: () => getExecutorLaunchOptions(startupEffectiveKind!),
+    enabled: Boolean(startupTarget) && Boolean(startupEffectiveKind),
+    retry: false,
+  });
+
+  const providers = modelProvidersQuery.data?.length ? modelProvidersQuery.data : MODEL_PROVIDER_PRESETS;
+  const creatableClientKinds = useMemo(() => {
+    const liveKinds = clientKindsQuery.data;
+    if (!liveKinds?.length) return CREATABLE_CLIENT_KINDS;
+    const mapped = liveKinds
+      .filter((k) => k.creatable)
+      .map((k) => clientKindMap[k.clientKind] ?? {
+        value: k.clientKind,
+        label: k.label || k.clientKind,
+        color: 'var(--aw-text)',
+        icon: <CodeSandboxOutlined aria-hidden="true" />,
+      });
+    return mapped.length ? mapped : CREATABLE_CLIENT_KINDS;
+  }, [clientKindsQuery.data]);
+
+  const createCaps = useMemo(
+    () => resolveClientKindCapabilities(
+      clientKind,
+      createLaunchOptionsQuery.data,
+      clientKindsQuery.data?.find((k) => k.clientKind === clientKind),
+    ),
+    [clientKind, createLaunchOptionsQuery.data, clientKindsQuery.data],
+  );
+  const startupCaps = useMemo(
+    () => resolveClientKindCapabilities(
+      startupEffectiveKind,
+      startupLaunchOptionsQuery.data,
+      clientKindsQuery.data?.find((k) => k.clientKind === startupEffectiveKind),
+    ),
+    [startupEffectiveKind, startupLaunchOptionsQuery.data, clientKindsQuery.data],
+  );
 
   const qoderCatalogQuery = useQuery({
     queryKey: ['executor-model-catalog', 'qoder'],
@@ -461,35 +548,72 @@ export function ExecutorListPage() {
     enabled: createQoderProvider === 'qodercn' || startupQoderProvider === 'qodercn',
     retry: false,
   });
-  // STATIC 家族（Claude Code / Codex，共用 MiniMax 静态表）无目录请求；
-  // staticModelOptionsForClientKind 返回注册表中的共享常量，引用稳定。
-  const createIsStaticKind = isStaticModelClientKind(clientKind);
-  const createStaticModelOptions = staticModelOptionsForClientKind(clientKind);
+  const createIsStaticKind = Boolean(createCaps && createCaps.modelSource !== 'CATALOG' && createCaps.persistsModel);
+  const createStaticModelOptions = useMemo(() => {
+    const preset = findModelProviderPreset(createModelProvider ?? createCaps?.defaultModelProvider, providers);
+    const suggested = resolveSuggestedModels(preset);
+    return suggested.length ? suggested : staticModelOptionsForClientKind(clientKind);
+  }, [clientKind, createCaps?.defaultModelProvider, createModelProvider, providers]);
+  const startupSuggestedModels = useMemo(() => {
+    const preset = findModelProviderPreset(startupModelProvider ?? startupCaps?.defaultModelProvider, providers);
+    const suggested = resolveSuggestedModels(preset);
+    return suggested.length ? suggested : staticModelOptionsForClientKind(startupEffectiveKind);
+  }, [providers, startupCaps?.defaultModelProvider, startupEffectiveKind, startupModelProvider]);
 
-  // 切换到 STATIC 家族时把模型三项整组重置为该家族口径，防止他家族的 auto/none/260000 残留串味；
-  // 与 Qoder 目录 effect 互斥（provider 非 qoder 时该 effect 直接 return），不会被异步目录覆盖。
+  const prevCreateClientKindRef = useRef<string | undefined>(undefined);
+
   useEffect(() => {
-    if (!createModalOpen || !createIsStaticKind) return;
-    const currentModel = form.getFieldValue('model');
-    // 当前模型不属于该家族（刚从其他家族切过来）时整组回到家族默认值；
-    // 已是该家族模型时只修复不合法的推理/上下文，保留用户已选的有效值。
-    const resolved = createStaticModelOptions.some((option) => option.value === currentModel)
-      ? resolveLaunchOptionsForKind(clientKind, currentModel, form.getFieldsValue())
-      : defaultLaunchOptionsForKind(clientKind);
+    if (!createModalOpen) {
+      prevCreateClientKindRef.current = undefined;
+      return;
+    }
+    if (!createCaps || createCaps.modelSource === 'CATALOG') return;
+    if (!createCaps.persistsModel) return;
+    const kindChanged = prevCreateClientKindRef.current !== clientKind;
+    prevCreateClientKindRef.current = clientKind;
     const current = form.getFieldsValue();
-    if (resolved.model === current.model
-      && resolved.reasoningEffort === current.reasoningEffort
-      && resolved.contextWindow === current.contextWindow) return;
-    form.setFieldsValue(resolved);
-  }, [createModalOpen, createIsStaticKind, clientKind, createStaticModelOptions, form]);
+    const nextProvider = createCaps.supportsModelProvider
+      ? (!kindChanged && current.modelProvider && providers.some((p) => p.id === current.modelProvider)
+          ? current.modelProvider
+          : createCaps.defaultModelProvider ?? undefined)
+      : undefined;
+    const preset = findModelProviderPreset(nextProvider, providers);
+    const nextProtocol = createCaps.supportsModelProvider
+      ? (!kindChanged && current.modelWireProtocol && preset?.wireProtocols.includes(current.modelWireProtocol)
+          ? current.modelWireProtocol
+          : createCaps.defaultWireProtocol ?? preset?.defaultWireProtocol ?? undefined)
+      : undefined;
+    const defaultModel = createCaps.defaultModel ?? preset?.defaultModel ?? '';
+    const resolved = createStaticModelOptions.some((option) => option.value === current.model) || (current.model && isValidModelId(current.model) && !['auto', 'ultimate', 'performance', 'efficient', 'lite'].includes(current.model))
+      ? resolveLaunchOptionsForKind(clientKind, current.model, current)
+      : resolveLaunchOptionsForKind(clientKind, defaultModel, {});
+    const nextValues: Partial<CreateExecutorFormValues> = {
+      model: resolved.model || undefined,
+      modelProvider: nextProvider,
+      modelWireProtocol: nextProtocol,
+      injectModelEnv: current.injectModelEnv ?? (createCaps.supportsModelProvider ? true : undefined),
+      reasoningEffort: createCaps.launchArgPolicy.reasoningEffort ? resolved.reasoningEffort : undefined,
+      contextWindow: createCaps.launchArgPolicy.contextWindow ? resolved.contextWindow : undefined,
+    };
+    if (nextValues.model === current.model
+      && nextValues.modelProvider === current.modelProvider
+      && nextValues.modelWireProtocol === current.modelWireProtocol
+      && nextValues.reasoningEffort === current.reasoningEffort
+      && nextValues.contextWindow === current.contextWindow
+      && nextValues.injectModelEnv === current.injectModelEnv) return;
+    form.setFieldsValue(nextValues);
+  }, [createModalOpen, createCaps, clientKind, createStaticModelOptions, form, providers]);
 
-  // 反向切换同理：从 STATIC 家族切回 Qoder 时，若当前模型还是 MiniMax 残留，整组回到 Qoder 家族
-  // 默认值（auto/medium/260000），随后既有目录 effect 再按目录细化模型；目录轮换导致的失效
-  // 模型不是 MiniMax id，不触发本重置，保留原有「保留合法已选值」的行为。
   useEffect(() => {
     if (!createModalOpen || !isQoderClientKind(clientKind)) return;
-    if (!isClaudeModel(form.getFieldValue('model'))) return;
-    form.setFieldsValue(resolveQoderLaunchOptions('auto', {}));
+    if (!isClaudeModel(form.getFieldValue('model')) && !isMinimaxStaticModel(form.getFieldValue('model'))) return;
+    form.setFieldsValue({
+      ...resolveQoderLaunchOptions('auto', {}),
+      modelProvider: undefined,
+      modelWireProtocol: undefined,
+      modelBaseUrl: undefined,
+      injectModelEnv: undefined,
+    });
   }, [createModalOpen, clientKind, form]);
 
   const qoderCatalogModels = qoderCatalogQuery.isError ? undefined : qoderCatalogQuery.data?.models;
@@ -716,20 +840,36 @@ export function ExecutorListPage() {
   const startupDraftValues = startupFormValues && startupConfig && !startupKindMissing ? {
     memoryMode: startupFormValues.memoryMode,
     maxConcurrentDispatches: startupFormValues.maxConcurrentDispatches,
-    ...(startupQoderProvider ? {
+    ...(startupCaps?.persistsModel ? {
       model: startupFormValues.model,
+    } : {}),
+    ...(startupCaps?.supportsModelProvider ? {
+      modelProvider: startupFormValues.modelProvider,
+      modelWireProtocol: startupFormValues.modelWireProtocol,
+      modelBaseUrl: startupFormValues.modelBaseUrl ?? '',
+      injectModelEnv: startupFormValues.injectModelEnv,
+    } : {}),
+    ...(startupCaps?.launchArgPolicy.reasoningEffort ? {
       reasoningEffort: startupFormValues.reasoningEffort,
+    } : {}),
+    ...(startupCaps?.launchArgPolicy.contextWindow ? {
       contextWindow: startupFormValues.contextWindow,
     } : {}),
   } : null;
-  const startupSavedValues = { ...startupConfig, maxConcurrentDispatches: startupConfig?.maxConcurrentDispatches ?? 5 };
+  const startupSavedValues = {
+    ...startupConfig,
+    maxConcurrentDispatches: startupConfig?.maxConcurrentDispatches ?? 5,
+    modelBaseUrl: startupConfig?.modelBaseUrl ?? '',
+  };
   const startupPreviewConfig = startupDraftValues && Object.entries(startupDraftValues)
     .some(([key, value]) => value !== startupSavedValues[key as keyof typeof startupSavedValues])
     ? { ...startupDraftValues, version: startupConfig!.version } : null;
   const startupPreviewValid = !startupPreviewConfig || Boolean(startupPreviewConfig.memoryMode
     && Number.isInteger(startupPreviewConfig.maxConcurrentDispatches)
     && startupPreviewConfig.maxConcurrentDispatches! >= 1 && startupPreviewConfig.maxConcurrentDispatches! <= 10
-    && (!startupQoderProvider || (startupPreviewConfig.model && startupPreviewConfig.reasoningEffort && startupPreviewConfig.contextWindow)));
+    && (!startupCaps?.launchArgPolicy.model || startupPreviewConfig.model)
+    && (!startupCaps?.launchArgPolicy.reasoningEffort || startupPreviewConfig.reasoningEffort)
+    && (!startupCaps?.launchArgPolicy.contextWindow || startupPreviewConfig.contextWindow));
   const requestStartupCommand = (os: StartupOs) => startupPreviewConfig
     ? previewExecutorLaunchCommand(startupTarget!.id, { os, config: startupPreviewConfig })
     : buildExecutorLaunchCommand(startupTarget!.id, { os });
@@ -751,9 +891,40 @@ export function ExecutorListPage() {
 
   const createMut = useMutation({
     // 启动配置随执行器一并落库，响应回显的就是数据库保存下来的值
-    mutationFn: ({ agentId, name, clientKind: kind, memoryMode, maxConcurrentDispatches, model, reasoningEffort, contextWindow }:
-      CreateExecutorFormValues) =>
-      createExecutor(agentId, { name, clientKind: kind, memoryMode, maxConcurrentDispatches, model, reasoningEffort, contextWindow }),
+    mutationFn: ({
+      agentId,
+      name,
+      clientKind: kind,
+      memoryMode,
+      maxConcurrentDispatches,
+      model,
+      modelProvider,
+      modelWireProtocol,
+      modelBaseUrl,
+      injectModelEnv,
+      reasoningEffort,
+      contextWindow,
+    }: CreateExecutorFormValues) => {
+      const caps = resolveClientKindCapabilities(
+        kind,
+        createLaunchOptionsQuery.data?.clientKind === kind ? createLaunchOptionsQuery.data : undefined,
+      );
+      return createExecutor(agentId, {
+        name,
+        clientKind: kind,
+        memoryMode,
+        maxConcurrentDispatches,
+        ...(caps?.persistsModel ? { model } : {}),
+        ...(caps?.supportsModelProvider ? {
+          modelProvider,
+          modelWireProtocol,
+          modelBaseUrl: modelBaseUrl?.trim() ? modelBaseUrl.trim() : null,
+          injectModelEnv: injectModelEnv ?? true,
+        } : {}),
+        ...(caps?.launchArgPolicy.reasoningEffort ? { reasoningEffort } : {}),
+        ...(caps?.launchArgPolicy.contextWindow ? { contextWindow } : {}),
+      });
+    },
     onSuccess: (data) => {
       setTokenResult(data);
       setCreateModalOpen(false);
@@ -902,17 +1073,29 @@ export function ExecutorListPage() {
     setStartupConfig(config);
     if (!fillForm) return config;
     if (!isLaunchConfigured(config)) return config;
-    if (isQoderClientKind(record.clientKind)) {
-      startupForm.setFieldsValue({
-        memoryMode: config.memoryMode ?? 'platform',
-        maxConcurrentDispatches: config.maxConcurrentDispatches ?? 5,
-        model: config.model ?? undefined,
-        reasoningEffort: config.reasoningEffort ?? undefined,
-        contextWindow: config.contextWindow ?? undefined,
-      });
+    const caps = resolveClientKindCapabilities(record.clientKind);
+    const nextFields: Partial<StartupFormValues> = {
+      memoryMode: config.memoryMode ?? 'platform',
+      maxConcurrentDispatches: config.maxConcurrentDispatches ?? 5,
+    };
+    if (caps?.persistsModel) {
+      nextFields.model = config.model ?? undefined;
+    }
+    if (caps?.supportsModelProvider) {
+      nextFields.modelProvider = config.modelProvider ?? caps.defaultModelProvider ?? undefined;
+      nextFields.modelWireProtocol = config.modelWireProtocol ?? caps.defaultWireProtocol ?? undefined;
+      nextFields.modelBaseUrl = config.modelBaseUrl ?? '';
+      nextFields.injectModelEnv = config.injectModelEnv ?? true;
+    }
+    if (caps?.launchArgPolicy.reasoningEffort) {
+      nextFields.reasoningEffort = config.reasoningEffort ?? undefined;
+    }
+    if (caps?.launchArgPolicy.contextWindow) {
+      nextFields.contextWindow = config.contextWindow ?? undefined;
+    }
+    startupForm.setFieldsValue(nextFields);
+    if (caps?.modelSource === 'CATALOG') {
       setStartupModelInvalid(!config.model);
-    } else {
-      startupForm.setFieldsValue({ memoryMode: config.memoryMode ?? 'platform', maxConcurrentDispatches: config.maxConcurrentDispatches ?? 5 });
     }
     return config;
   };
@@ -954,18 +1137,22 @@ export function ExecutorListPage() {
     const kindMissing = isClientKindMissing(record.clientKind);
     // 缺类型执行器按表单补选的类型决定模型参数是否提交；正常执行器沿用记录里的类型
     const effectiveKind = kindMissing ? values.clientKind : record.clientKind;
-    const isQoder = isQoderClientKind(effectiveKind);
+    const caps = resolveClientKindCapabilities(effectiveKind);
     setStartupSaving(true);
     try {
       const saved = await updateExecutorLaunchConfig(record.id, {
         ...(kindMissing ? { clientKind: values.clientKind } : {}),
         memoryMode: values.memoryMode,
         maxConcurrentDispatches: values.maxConcurrentDispatches,
-        ...(isQoder ? {
-          model: values.model,
-          reasoningEffort: values.reasoningEffort,
-          contextWindow: values.contextWindow,
+        ...(caps?.persistsModel && values.model !== undefined ? { model: values.model } : {}),
+        ...(caps?.supportsModelProvider ? {
+          modelProvider: values.modelProvider,
+          modelWireProtocol: values.modelWireProtocol,
+          modelBaseUrl: values.modelBaseUrl ?? '',
+          injectModelEnv: values.injectModelEnv,
         } : {}),
+        ...(caps?.launchArgPolicy.reasoningEffort ? { reasoningEffort: values.reasoningEffort } : {}),
+        ...(caps?.launchArgPolicy.contextWindow ? { contextWindow: values.contextWindow } : {}),
         version,
       });
       setStartupConfig(saved);
@@ -1091,6 +1278,10 @@ export function ExecutorListPage() {
 
   const detail = executors.find((executor) => executor.id === detailId);
   const restartPending = Boolean(detail?.restart && ['REQUESTED', 'WAITING_IDLE', 'UPDATING', 'RESTARTING'].includes(detail.restart.status));
+  const createIsCatalog = createCaps?.modelSource === 'CATALOG';
+  const createIsNonCatalog = Boolean(createCaps && !createIsCatalog && createCaps.persistsModel);
+  const startupIsCatalog = startupCaps?.modelSource === 'CATALOG';
+  const startupIsNonCatalog = Boolean(startupCaps && !startupIsCatalog && startupCaps.persistsModel);
   const startupExecutor = executors.find((executor) => executor.id === startupTarget?.id) ?? startupTarget;
   const commandRestart = commandRequest && startupExecutor?.restart?.requestId === commandRequest.requestId
     ? startupExecutor.restart : commandRequest ?? startupExecutor?.restart;
@@ -1117,12 +1308,20 @@ export function ExecutorListPage() {
           <span className="executor-cell-sub">{record.lastConnectIp ?? t('notReported')}</span></div>
         : t('notReported')
     ) },
-    { title: t('clientVersion'), width: 170, render: (_, record) => (
+    { title: t('clientVersion'), width: 200, render: (_, record) => (
       // 历史数据的 clientKind 可为 null：明确标记「类型缺失」，绝不留空白让操作者误判客户端类型。
       <div><div>{record.clientKind
         ? (Object.prototype.hasOwnProperty.call(clientKindMap, record.clientKind) ? clientKindMap[record.clientKind].label : record.clientKind)
         : <Tag color="warning" className="executor-tag-sm">{t('missingClientKind')}</Tag>}</div>
-        <span className="executor-cell-sub"><span>{record.version ?? t('versionNotReported')}</span><span className="executor-cell-sep">{record.modelName ?? record.model ?? t('modelNotReported')}</span></span>
+        <span className="executor-cell-sub"><span>{record.version ?? t('versionNotReported')}</span><span className="executor-cell-sep">{record.modelName ?? record.model ?? record.configuredModel ?? t('modelNotReported')}</span></span>
+        {record.modelProvider && (
+          <div className="executor-cell-tag">
+            <Tag color="blue" className="executor-tag-sm">{getLocalizedProviderLabel(record.modelProvider)}</Tag>
+            {record.configuredModel && record.configuredModel !== (record.model ?? record.modelName) && (
+              <Tag className="executor-tag-sm">{record.configuredModel}</Tag>
+            )}
+          </div>
+        )}
         {record.upgradeAvailable && <div className="executor-cell-tag"><Tag color="orange" className="executor-tag-sm">{t('newVersion')}</Tag></div>}</div>
     ) },
     { title: t('status'), dataIndex: 'status', width: 120, render: (status: string, record) => (
@@ -1225,6 +1424,11 @@ export function ExecutorListPage() {
         </Space>}
       </Drawer>
       <PageHead title={t('title')} description={t('description')} />
+      {executors.some((executor) => isMiniMaxProvider(executor.modelProvider)) && (
+        <div style={{ marginBottom: 16 }}>
+          <MiniMaxPlanCard hideWhenDisabled showSetupWhenUnconfigured={false} />
+        </div>
+      )}
       <Toolbar
         left={<div className="executor-toolbar-filters" role="group" aria-label={t('filters')}>
           <SquadViewSwitch
@@ -1276,8 +1480,12 @@ export function ExecutorListPage() {
                   clientKind: 'CLAUDE_CODE',
                   memoryMode: 'platform',
                   model: CLAUDE_CREATE_DEFAULTS.model,
-                  reasoningEffort: CLAUDE_CREATE_DEFAULTS.reasoningEffort,
-                  contextWindow: CLAUDE_CREATE_DEFAULTS.contextWindow,
+                  modelProvider: 'minimax_cn',
+                  modelWireProtocol: 'anthropic',
+                  modelBaseUrl: '',
+                  injectModelEnv: true,
+                  reasoningEffort: undefined,
+                  contextWindow: undefined,
                 });
                 setCreateModalOpen(true);
               }, 'EXECUTOR');
@@ -1388,9 +1596,14 @@ export function ExecutorListPage() {
         onOk={handleCreate} onCancel={() => setCreateModalOpen(false)}
         confirmLoading={createMut.isPending}>
         <Form form={form} layout="vertical" className="executor-form" initialValues={{
-          clientKind: 'CLAUDE_CODE', memoryMode: 'platform', maxConcurrentDispatches: 5, model: CLAUDE_CREATE_DEFAULTS.model,
-          reasoningEffort: CLAUDE_CREATE_DEFAULTS.reasoningEffort,
-          contextWindow: CLAUDE_CREATE_DEFAULTS.contextWindow,
+          clientKind: 'CLAUDE_CODE',
+          memoryMode: 'platform',
+          maxConcurrentDispatches: 5,
+          model: CLAUDE_CREATE_DEFAULTS.model,
+          modelProvider: 'minimax_cn',
+          modelWireProtocol: 'anthropic',
+          modelBaseUrl: '',
+          injectModelEnv: true,
         }}>
           <div className="executor-form-row">
             <Form.Item label={t('owningAgent')} name="agentId" rules={[{ required: true, message: t('selectOwningAgent') }]}>
@@ -1403,7 +1616,7 @@ export function ExecutorListPage() {
             </Form.Item>
           </div>
           <Form.Item label={t('clientKind')} name="clientKind" rules={[{ required: true, message: t('selectType') }]}>
-            <ClientKindSelect />
+            <ClientKindSelect options={creatableClientKinds} />
           </Form.Item>
           <div className="executor-form-row">
             {/* ponytail: typing/keyboard retained; restore pointer controls when rc-input-number supports localized handler labels. */}
@@ -1420,23 +1633,59 @@ export function ExecutorListPage() {
               ]} />
             </Form.Item>
           </div>
-          {(isQoderClientKind(clientKind) || createIsStaticKind) && (
+          {createIsCatalog && (
             <div className="executor-form-row">
-              <Form.Item label={createIsStaticKind ? (isCodexClientKind(clientKind) ? t('codexModel') : t('claudeModel')) : t('qoderModel')} name="model"
-                rules={[{ required: true, message: createIsStaticKind ? (isCodexClientKind(clientKind) ? t('selectCodexModel') : t('selectClaudeModel')) : t('selectModel') }]}>
-                <Select options={createIsStaticKind ? createStaticModelOptions : createQoderModelOptions} onChange={(model) => {
-                  form.setFieldsValue(createIsStaticKind
-                    ? resolveLaunchOptionsForKind(clientKind, model, form.getFieldsValue())
-                    : resolveQoderLaunchOptions(model, form.getFieldsValue()));
+              <Form.Item label={t('qoderModel')} name="model"
+                rules={[{ required: true, message: t('selectModel') }]}>
+                <Select options={createQoderModelOptions} onChange={(model) => {
+                  form.setFieldsValue(resolveQoderLaunchOptions(model, form.getFieldsValue()));
                 }} />
               </Form.Item>
               <Form.Item label={t('reasoning')} name="reasoningEffort" rules={[{ required: true, message: t('required') }]}>
-                <Select options={createIsStaticKind ? staticModelOptions.reasoningEfforts : qoderModelOptions.reasoningEfforts} />
+                <Select options={qoderModelOptions.reasoningEfforts} />
               </Form.Item>
               <Form.Item label={t('context')} name="contextWindow" rules={[{ required: true, message: t('required') }]}>
-                <Select options={createIsStaticKind ? staticModelOptions.contextWindows : qoderModelOptions.contextWindows} />
+                <Select options={qoderModelOptions.contextWindows} />
               </Form.Item>
             </div>
+          )}
+          {createIsNonCatalog && createCaps && (
+            <>
+              {createCaps.supportsModelProvider && (
+                <ModelProviderFields form={form} providers={providers} showInjectEnv showModelField={false} />
+              )}
+              <div className="executor-form-row">
+                <Form.Item
+                  label={isCodexClientKind(clientKind) ? t('codexModel') : (isClaudeClientKind(clientKind) ? t('claudeModel') : i18n.t('modelProvider:fields.model'))}
+                  name="model"
+                  rules={[
+                    { required: true, message: isCodexClientKind(clientKind) ? t('selectCodexModel') : i18n.t('modelProvider:fields.modelRequired') },
+                    {
+                      validator: (_, value: string | undefined) => {
+                        const trimmed = value?.trim() ?? '';
+                        if (!trimmed || isValidModelId(trimmed)) return Promise.resolve();
+                        return Promise.reject(new Error(i18n.t('modelProvider:fields.modelInvalid')));
+                      },
+                    },
+                  ]}
+                >
+                  <ModelAutoComplete
+                    options={createStaticModelOptions}
+                    placeholder={i18n.t('modelProvider:fields.modelPlaceholder')}
+                  />
+                </Form.Item>
+                {createCaps.launchArgPolicy.reasoningEffort && (
+                  <Form.Item label={t('reasoning')} name="reasoningEffort" rules={[{ required: true, message: t('required') }]}>
+                    <Select options={staticModelOptions.reasoningEfforts} />
+                  </Form.Item>
+                )}
+                {createCaps.launchArgPolicy.contextWindow && (
+                  <Form.Item label={t('context')} name="contextWindow" rules={[{ required: true, message: t('required') }]}>
+                    <Select options={staticModelOptions.contextWindows} />
+                  </Form.Item>
+                )}
+              </div>
+            </>
           )}
         </Form>
       </Modal>
@@ -1494,7 +1743,7 @@ export function ExecutorListPage() {
             <Form.Item label={t('clientKind')} name="clientKind"
               rules={[{ required: true, message: t('selectClient') }]}
               extra={t('missingKindExtra')}>
-              <Select options={CREATABLE_CLIENT_KINDS.map(({ value, label }) => ({ value, label }))} />
+              <Select options={creatableClientKinds.map(({ value, label }) => ({ value, label }))} />
             </Form.Item>
           )}
           <div className="executor-form-row">
@@ -1511,7 +1760,7 @@ export function ExecutorListPage() {
               ]} />
             </Form.Item>
           </div>
-          {Boolean(startupQoderProvider) && (
+          {startupIsCatalog && (
             <div className="executor-form-row">
               <Form.Item label={t('qoderModel')} name="model" rules={[{ required: true, message: t('required') }]}>
                 <Select options={startupQoderModelOptions} onChange={(model) => {
@@ -1525,6 +1774,50 @@ export function ExecutorListPage() {
                 <Select options={startupQoderOptions.contextWindows} />
               </Form.Item>
             </div>
+          )}
+          {startupIsNonCatalog && startupCaps && (
+            <>
+              {startupCaps.supportsModelProvider && (
+                <ModelProviderFields
+                  form={startupForm}
+                  providers={providers}
+                  showInjectEnv
+                  showModelField={false}
+                  resetModelOnProviderChange={false}
+                />
+              )}
+              <div className="executor-form-row">
+                <Form.Item
+                  label={isCodexClientKind(startupEffectiveKind) ? t('codexModel') : (isClaudeClientKind(startupEffectiveKind) ? t('claudeModel') : i18n.t('modelProvider:fields.model'))}
+                  name="model"
+                  rules={[
+                    ...(startupCaps.launchArgPolicy.model ? [{ required: true, message: t('required') }] : []),
+                    {
+                      validator: (_, value: string | undefined) => {
+                        const trimmed = value?.trim() ?? '';
+                        if (!trimmed || isValidModelId(trimmed)) return Promise.resolve();
+                        return Promise.reject(new Error(i18n.t('modelProvider:fields.modelInvalid')));
+                      },
+                    },
+                  ]}
+                >
+                  <ModelAutoComplete
+                    options={startupSuggestedModels}
+                    placeholder={i18n.t('modelProvider:fields.modelPlaceholder')}
+                  />
+                </Form.Item>
+                {startupCaps.launchArgPolicy.reasoningEffort && (
+                  <Form.Item label={t('reasoning')} name="reasoningEffort" rules={[{ required: true, message: t('required') }]}>
+                    <Select options={optionsForModel(startupEffectiveKind, startupQoderModel).reasoningEfforts} />
+                  </Form.Item>
+                )}
+                {startupCaps.launchArgPolicy.contextWindow && (
+                  <Form.Item label={t('context')} name="contextWindow" rules={[{ required: true, message: t('required') }]}>
+                    <Select options={optionsForModel(startupEffectiveKind, startupQoderModel).contextWindows} />
+                  </Form.Item>
+                )}
+              </div>
+            </>
           )}
         </Form>
         </div>

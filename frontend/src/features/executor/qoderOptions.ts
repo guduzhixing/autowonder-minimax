@@ -67,12 +67,8 @@ export function resolveQoderLaunchOptions(model: string, current: Partial<QoderL
 }
 
 // ─── Claude Code family (MiniMax models) ─────────────────────────────────
-// The Claude Code executor runs on MiniMax models through the Anthropic-compatible
-// endpoint. There is no live provider catalog for it: the server (#2) returns the
-// same static list from launchOptions, so the create form mirrors it locally.
-// The data itself is the shared MiniMax static table in executorOptions.ts,
-// which the Codex family reuses as well.
-// MiniMax-M4 cannot disable thinking, so the reasoning list never offers `none`.
+// The Claude Code executor defaults to MiniMax-M4 through the Anthropic-compatible
+// endpoint. Its suggestions come from the active ModelProviderPreset.
 
 export const CLAUDE_DEFAULT_MODEL = MINIMAX_DEFAULT_MODEL;
 

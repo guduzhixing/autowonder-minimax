@@ -110,6 +110,8 @@
   "owningAgent": "Owning Agent",
   "selectOwningAgent": "Select an owning Agent",
   "clientKind": "Client type",
+  "kindOpenCode": "OpenCode",
+  "kindGeminiCli": "Gemini CLI",
   "selectType": "Select a client type",
   "maxConcurrent": "Maximum concurrent tasks",
   "concurrentValidation": "Enter an integer from 1 to 10",

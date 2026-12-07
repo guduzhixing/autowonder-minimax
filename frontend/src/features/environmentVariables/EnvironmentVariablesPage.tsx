@@ -36,8 +36,8 @@ import {
   updateEnvironmentVariable,
 } from './api';
 import { environmentVariablesQueryKey, useEnvironmentVariables } from './hooks';
-import { QODER_PAT_PRESETS } from './presets';
-import type { QoderPatPreset } from './presets';
+import { ENVIRONMENT_VARIABLE_PRESETS } from './presets';
+import type { EnvironmentVariablePreset } from './presets';
 import type { CreateEnvironmentVariableInput, EnvironmentVariable } from './types';
 import { useAuthStore } from '@/shared/auth/store';
 import { ApiError } from '@/shared/types/common';
@@ -73,14 +73,14 @@ export function EnvironmentVariablesPage() {
   const [savingGeneration, setSavingGeneration] = useState<number>();
   const [deleting, setDeleting] = useState<{ generation: number; id: number }>();
   const [editing, setEditing] = useState<EnvironmentVariable | 'create'>();
-  const [presetKey, setPresetKey] = useState<QoderPatPreset['key']>();
+  const [presetKey, setPresetKey] = useState<EnvironmentVariablePreset['key']>();
   const [descriptionEdited, setDescriptionEdited] = useState(false);
   const [operationError, setOperationError] = useState<{ error: unknown }>();
   const [saveError, setSaveError] = useState<{ error: unknown }>();
   const [form] = Form.useForm<VariableFormValues>();
   useLocalizedValidation(form, Boolean(editing));
   const replaceValue = Form.useWatch('replaceValue', form);
-  const preset = QODER_PAT_PRESETS.find((item) => item.key === presetKey);
+  const preset = ENVIRONMENT_VARIABLE_PRESETS.find((item) => item.key === presetKey);
   const isCreating = editing === 'create';
   const presetNameExists = preset
     ? (query.data ?? []).some((variable) => variable.name.toUpperCase() === preset.name.toUpperCase())
@@ -116,10 +116,14 @@ export function EnvironmentVariablesPage() {
     form.setFieldsValue(EMPTY_FORM_VALUES);
   };
 
-  const selectPreset = (next: QoderPatPreset) => {
+  const selectPreset = (next: EnvironmentVariablePreset) => {
     setPresetKey(next.key);
     setDescriptionEdited(false);
-    form.setFieldsValue({ name: next.name, description: t(next.descriptionKey) });
+    form.setFieldsValue({
+      name: next.name,
+      description: t(next.descriptionKey),
+      ...(next.initialValue ? { value: next.initialValue } : { value: '' }),
+    });
   };
 
   const showEdit = (variable: EnvironmentVariable) => {
@@ -367,7 +371,7 @@ export function EnvironmentVariablesPage() {
             {preset && <Button type="link" size="small" className="env-quick-reset" onClick={() => setPresetKey(undefined)}>{t('presetResetToCustom')}</Button>}
           </div>
           <div className="env-quick-btns">
-            {QODER_PAT_PRESETS.map((item) => <Button key={item.key} size="small" type={presetKey === item.key ? 'primary' : 'default'}
+            {ENVIRONMENT_VARIABLE_PRESETS.map((item) => <Button key={item.key} size="small" type={presetKey === item.key ? 'primary' : 'default'}
               aria-pressed={presetKey === item.key} onClick={() => selectPreset(item)}>{t(item.labelKey)}</Button>)}
           </div>
           <div className="env-quick-hint">{preset ? t(preset.hintKey) : t('quickCreateHint')}</div>
@@ -390,7 +394,7 @@ export function EnvironmentVariablesPage() {
             <Input.TextArea rows={3} placeholder={t('descriptionPlaceholder')} onChange={() => setDescriptionEdited(true)} />
           </Form.Item>
         </Form>
-        {preset && <NoticeTip
+        {preset && (preset.tokenUrl ? <NoticeTip
           kind="info"
           title={t('patGuideTitle')}
           detail={<Space direction="vertical" size={8}>
@@ -404,7 +408,7 @@ export function EnvironmentVariablesPage() {
             </ol>
             <Text type="danger">{t('patGuideRisk')}</Text>
           </Space>}
-        />}
+        /> : <NoticeTip kind="info" title={t('envGuideTitle')} detail={t('envGuideValue')} />)}
       </Modal>
     </>
   );

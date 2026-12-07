@@ -30,6 +30,13 @@
   },
   "envPreset": {
     "qoder": "Qoder 密钥 PAT，用于执行器启动时直接认证，无需在机器上打开浏览器登录",
-    "qodercn": "Qoder 国内版密钥 PAT，用于执行器启动时直接认证，无需在机器上打开浏览器登录"
+    "qodercn": "Qoder 国内版密钥 PAT，用于执行器启动时直接认证，无需在机器上打开浏览器登录",
+    "minimaxApiKey": "MiniMax API / Coding Plan 密钥，用于 MiniMax 用量查询与执行器认证",
+    "anthropicAuthToken": "Anthropic 兼容协议 Bearer Token（MiniMax 推荐使用）",
+    "anthropicApiKey": "Anthropic API Key（x-api-key 请求头模式）",
+    "anthropicBaseUrl": "Anthropic 兼容接口 Base URL（默认 MiniMax 国内版）",
+    "anthropicModel": "Anthropic 兼容协议默认模型 ID",
+    "openaiApiKey": "OpenAI 兼容协议 API Key",
+    "openaiBaseUrl": "OpenAI 兼容接口 Base URL（默认 MiniMax 国内版）"
   }
 }

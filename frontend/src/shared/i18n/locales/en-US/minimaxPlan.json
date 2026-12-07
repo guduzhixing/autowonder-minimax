@@ -1,0 +1,123 @@
+{
+  "title": "MiniMax M Plan Scale Resource & Quota",
+  "subtitle": "Monthly subscription 5-hour rolling window and weekly quota monitor",
+  "cardTitle": "MiniMax M Plan Scale",
+  "manageLink": "Configure & Details",
+  "configureNow": "Configure now",
+  "refresh": "Refresh",
+  "testConnection": "Test connection",
+  "testSuccess": "Connection test succeeded with live quota data",
+  "testFailed": "Connection test failed: {{detail}}",
+  "saveConfig": "Save M Plan settings",
+  "configSaved": "M Plan settings saved",
+  "adminOnlyTest": "Only workspace admins can run connection tests or modify settings",
+  "planSummary": "Subscription overview",
+  "defaultTierName": "M Plan Scale",
+  "billingCycle": {
+    "MONTHLY": "Monthly",
+    "YEARLY": "Yearly"
+  },
+  "expiresAt": "Expires: {{date}}",
+  "daysRemaining": "{{days}} days left",
+  "intervalWindow": "5-hour rolling window",
+  "weeklyWindow": "Weekly quota",
+  "usedLabel": "{{used}} / {{total}} used",
+  "remainingLabel": "{{remaining}} remaining",
+  "percentQuotaLabel": "{{remaining}}% remaining · {{used}}% used",
+  "unlimited": "Unlimited",
+  "resetIn": "Resets in {{time}}",
+  "resetSoon": "Resetting soon",
+  "modelBreakdown": "Per-model quota breakdown",
+  "modelName": {
+    "general": "General Pool ({{raw}})"
+  },
+  "columns": {
+    "model": "Model",
+    "interval": "5h window",
+    "weekly": "Weekly quota",
+    "status": "Status"
+  },
+  "weeklyStatus": {
+    "COUNTING": "Active",
+    "EXHAUSTED": "Exhausted",
+    "UNLIMITED": "Unlimited",
+    "UNKNOWN": "Unknown"
+  },
+  "source": {
+    "LIVE": "Live",
+    "CACHE": "Cached",
+    "MOCK": "Mock",
+    "NONE": "None"
+  },
+  "keySource": {
+    "PLAN_SETTING": "M Plan key",
+    "AI_SETTING": "AI provider key",
+    "SERVER_PROPERTY": "Server property",
+    "ENV_MINIMAX_API_KEY": "Env MINIMAX_API_KEY",
+    "ENV_ANTHROPIC_AUTH_TOKEN": "Env ANTHROPIC_AUTH_TOKEN",
+    "NONE": "Not configured"
+  },
+  "staleBadge": "Stale cache (upstream unavailable)",
+  "throttledNotice": "Refresh throttled; showing cached snapshot",
+  "metaLine": "Source: {{source}} · Host: {{host}} · Credential: {{keySource}} ({{keyMasked}})",
+  "fetchedAt": "Updated at {{time}}",
+  "states": {
+    "UNCONFIGURED": {
+      "title": "MiniMax M Plan Scale credential not configured",
+      "description": "Enter a Coding Plan API Key (starting with sk-cp-) and select your region below, or configure MiniMax credentials in AI Settings."
+    },
+    "DISABLED": {
+      "title": "MiniMax M Plan Scale monitoring is disabled",
+      "description": "Enable monitoring below and save to view 5-hour rolling window and weekly quota."
+    },
+    "COOKIE_REQUIRED": {
+      "title": "Upstream returned 1004 (cookie missing / endpoint mismatch)",
+      "description": "Ensure you are using api.minimaxi.com (China) or api.minimax.io (Global) with an sk-cp- Coding Plan API Key, rather than the www.minimaxi.com web endpoint."
+    },
+    "UNAUTHORIZED": {
+      "title": "MiniMax API Key authentication failed",
+      "description": "Verify that your API key is valid, not expired, and matches the selected region (China vs Global)."
+    },
+    "RATE_LIMITED": {
+      "title": "Upstream rate limit reached (HTTP 429)",
+      "description": "Please retry later or increase the cache TTL (60s or higher recommended)."
+    },
+    "UPSTREAM_ERROR": {
+      "title": "Failed to fetch MiniMax usage",
+      "description": "Upstream returned an error ({{detail}}). Check network or endpoint settings and retry."
+    },
+    "NETWORK_ERROR": {
+      "title": "Cannot reach MiniMax usage endpoint",
+      "description": "Check server outbound connectivity or your custom endpoint URL."
+    }
+  },
+  "configTitle": "MiniMax M Plan Scale Settings",
+  "fields": {
+    "enabled": "Enable M Plan monitoring",
+    "region": "Region",
+    "regionOptions": {
+      "cn": "China (api.minimaxi.com)",
+      "global": "Global (api.minimax.io)",
+      "custom": "Custom endpoint"
+    },
+    "remainsUrl": "Custom remains URL",
+    "remainsUrlPlaceholder": "https://api.minimaxi.com/v1/api/openplatform/coding_plan/remains",
+    "remainsUrlRequired": "Custom region requires a valid http(s):// URL",
+    "apiKey": "Coding Plan API Key",
+    "apiKeyPlaceholder": "Enter sk-cp-... key (leave blank or masked to keep existing)",
+    "apiKeyHint": "Dedicated key for M Plan quota queries; masked after saving",
+    "tier": "Plan tier name",
+    "tierPlaceholder": "M Plan Scale",
+    "billingCycle": "Billing cycle",
+    "expiresAt": "Expiration date",
+    "expiresAtPlaceholder": "YYYY-MM-DD (e.g. 2027-03-04)",
+    "expiresAtInvalid": "Enter date in YYYY-MM-DD format",
+    "usageSemantics": "usage_count semantics",
+    "usageSemanticsOptions": {
+      "remaining": "Remaining count (MiniMax default)",
+      "consumed": "Consumed count"
+    },
+    "cacheTtl": "Cache TTL (seconds)",
+    "cacheTtlHint": "15 to 600 seconds, default 60"
+  }
+}

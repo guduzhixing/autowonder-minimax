@@ -12,12 +12,14 @@ export interface EnvironmentVariable {
   draftMountCount?: number;
 }
 
+import type { EnvironmentVariablePresetKey } from './presets';
+
 export interface CreateEnvironmentVariableInput {
   name: string;
   value: string;
   description?: string;
   /** 选中的预置键；服务端有限注册表校验后才记录说明来源。 */
-  presetKey?: 'qoder' | 'qodercn';
+  presetKey?: EnvironmentVariablePresetKey;
 }
 
 export interface UpdateEnvironmentVariableInput {

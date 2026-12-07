@@ -26,6 +26,13 @@ const SYSTEM_LABEL_TRANSLATIONS = {
   'statusTransition.cancel': 'systemLabels:statusTransition.cancel',
   'envPreset.qoder': 'systemLabels:envPreset.qoder',
   'envPreset.qodercn': 'systemLabels:envPreset.qodercn',
+  'envPreset.minimaxApiKey': 'systemLabels:envPreset.minimaxApiKey',
+  'envPreset.anthropicAuthToken': 'systemLabels:envPreset.anthropicAuthToken',
+  'envPreset.anthropicApiKey': 'systemLabels:envPreset.anthropicApiKey',
+  'envPreset.anthropicBaseUrl': 'systemLabels:envPreset.anthropicBaseUrl',
+  'envPreset.anthropicModel': 'systemLabels:envPreset.anthropicModel',
+  'envPreset.openaiApiKey': 'systemLabels:envPreset.openaiApiKey',
+  'envPreset.openaiBaseUrl': 'systemLabels:envPreset.openaiBaseUrl',
 } as const;
 
 export type SystemLabelKey = keyof typeof SYSTEM_LABEL_TRANSLATIONS;

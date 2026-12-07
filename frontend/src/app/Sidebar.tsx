@@ -33,6 +33,7 @@ export type NavLabelKey =
   | 'nav.statusTemplates'
   | 'nav.environment'
   | 'nav.integrations'
+  | 'nav.aiSettings'
   | 'nav.members'
   | 'nav.backups'
   | 'nav.audit'
@@ -100,6 +101,7 @@ export const SETTINGS_SPACE: NavSpace = {
     { key: '/status-templates', labelKey: 'nav.statusTemplates', icon: 'node', groupLabelKey: 'nav.groupDeliveryConfig' },
     { key: '/settings/environment-variables', labelKey: 'nav.environment', icon: 'key', groupLabelKey: 'nav.groupDeliveryConfig' },
     { key: '/integrations', labelKey: 'nav.integrations', icon: 'api', groupLabelKey: 'nav.groupDeliveryConfig' },
+    { key: '/settings/ai', labelKey: 'nav.aiSettings', icon: 'spark', groupLabelKey: 'nav.groupDeliveryConfig' },
     { key: '/settings/members', labelKey: 'nav.members', icon: 'team', groupLabelKey: 'nav.groupWorkspace' },
     { key: '/settings/backups', labelKey: 'nav.backups', icon: 'backup', groupLabelKey: 'nav.groupWorkspace' },
     { key: '/audit-logs', labelKey: 'nav.audit', icon: 'audit', groupLabelKey: 'nav.groupCompliance' },

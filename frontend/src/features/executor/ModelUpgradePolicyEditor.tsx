@@ -1,13 +1,16 @@
 import { useEffect, useMemo, useRef } from 'react';
-import { Alert, Button, Form, Input, InputNumber, Select, Switch, Tooltip, Typography, message } from 'antd';
+import { Alert, Button, Form, InputNumber, Select, Switch, Tooltip, Typography, message } from 'antd';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useTranslation } from 'react-i18next';
 import { useAuthStore } from '@/shared/auth/store';
 import { useLocalizedValidation } from '@/shared/i18n/useLocalizedValidation';
 import { AwStrokeIcon } from '@/shared/ui/AwStrokeIcon';
 import { ApiError } from '@/shared/types/common';
+import { ModelAutoComplete } from '@/features/modelProvider/components/ModelProviderFields';
+import { findModelProviderPreset, resolveSuggestedModels } from '@/features/modelProvider/presets';
 import { getModelUpgradePolicy, updateModelUpgradePolicy, getExecutorModelCatalog } from './api';
 import type { ExecutorVO, ModelUpgradePolicy } from './api';
+import { descriptorForClientKind } from './executorOptions';
 import { qoderProviderForClientKind, resolveQoderModelOptions } from './qoderOptions';
 
 export function ModelUpgradePolicyEditor({ executor }: { executor: ExecutorVO }) {
@@ -24,6 +27,12 @@ export function ModelUpgradePolicyEditor({ executor }: { executor: ExecutorVO })
   const provider = qoderProviderForClientKind(executor.clientKind);
   const catalog = useQuery({ queryKey: ['executor-model-catalog', provider], queryFn: () => getExecutorModelCatalog(provider!), enabled: Boolean(provider), retry: false });
   const options = useMemo(() => resolveQoderModelOptions(catalog.isError ? undefined : catalog.data?.models), [catalog.data, catalog.isError, t]);
+  const nonCatalogSuggestions = useMemo(() => {
+    const providerId = policyQuery.data?.modelProvider
+      ?? executor.modelProvider
+      ?? descriptorForClientKind(executor.clientKind)?.defaultModelProvider;
+    return resolveSuggestedModels(findModelProviderPreset(providerId));
+  }, [executor.clientKind, executor.modelProvider, policyQuery.data?.modelProvider]);
   const initialized = useRef(false);
   const policy = Form.useWatch('modelUpgradePolicy', form);
   const unavailable = Boolean(provider && policy?.levels?.some(level => level.model && !options.some(option => option.value === level.model)));
@@ -89,7 +98,7 @@ export function ModelUpgradePolicyEditor({ executor }: { executor: ExecutorVO })
               <Form.Item name={[field.name, 'model']} label={t('modelUpgradePolicyModel')} style={{ flex: '1 1 170px' }}
                 rules={policy?.enabled ? [{ required: true, message: t('modelUpgradePolicySelect') }] : []}>
                 {provider ? <Select showSearch optionFilterProp="label" options={options} loading={catalog.isLoading}
-                  placeholder={t('modelUpgradePolicySelect')} /> : <Input placeholder={t('modelUpgradePolicyModelPlaceholder')} />}
+                  placeholder={t('modelUpgradePolicySelect')} /> : <ModelAutoComplete options={nonCatalogSuggestions} placeholder={t('modelUpgradePolicyModelPlaceholder')} />}
               </Form.Item>
               <div className="executor-policy-level-remove">
                 <Tooltip title={t('modelUpgradePolicyRemove')}>

@@ -15,6 +15,7 @@ import { WorkspaceRankCard, type RankEntry } from './components/WorkspaceRankCar
 import { TimeWindowFilter } from './components/TimeWindowFilter';
 import { WorkTypeFilter, DASHBOARD_WORK_TYPES, type DashboardWorkType } from './components/WorkTypeFilter';
 import { SpaceDashboardForbidden } from './components/SpaceDashboardForbidden';
+import { MiniMaxPlanCard } from '@/features/minimaxPlan/MiniMaxPlanCard';
 import './spaceDashboard.css';
 
 /** 默认近 30 天且截止到「昨天」，与 insights 页 dataThrough 语义一致。 */
@@ -227,6 +228,8 @@ export function SpaceDashboardPage() {
             onSelect={(id) => { void handleOpenWorkspace(id); }} />
         </div>
       </DashboardSection>
+
+      <MiniMaxPlanCard hideWhenDisabled showSetupWhenUnconfigured />
     </div>
   );
 }

@@ -4,13 +4,19 @@ import { i18n } from '@/shared/i18n';
 import { formatNumber } from '@/shared/i18n/format';
 import { PageHeading } from '@/shared/ui/PageHeading';
 import { useEffect, useMemo } from 'react';
-import { Card, Tabs, Form, Input, InputNumber, Button, Spin, message, Row, Col, Statistic, Switch, Space } from 'antd';
+import { useSearchParams } from 'react-router-dom';
+import { Card, Tabs, Form, Input, InputNumber, Select, Button, Spin, message, Row, Col, Statistic, Switch, Space } from 'antd';
 import { Table } from '@/shared/theme/ThemedTable';
 import { EyeInvisibleOutlined } from '@ant-design/icons';
 import { AwStrokeIcon } from '@/shared/ui/AwStrokeIcon';
 import type { ColumnsType } from 'antd/es/table';
 import type { FormInstance } from 'antd/es/form';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
+import { unwrapJsonScalar } from '@/shared/lib/unwrapJsonScalar';
+import { listModelProviders } from '@/features/modelProvider/api';
+import { MODEL_PROVIDER_PRESETS } from '@/features/modelProvider/presets';
+import { ModelProviderFields } from '@/features/modelProvider/components/ModelProviderFields';
+import { MiniMaxPlanPanel } from '@/features/minimaxPlan/MiniMaxPlanPanel';
 import {
   getAiQuota,
   listAiUsage,
@@ -35,7 +41,12 @@ type SettingSchema = {
 };
 
 const AI_SETTINGS: SettingSchema[] = [
+  { key: 'provider', labelKey: 'defaultModel' },
+  { key: 'wire_protocol', labelKey: 'defaultModel' },
+  { key: 'base_url', labelKey: 'defaultModel' },
   { key: 'default_model', labelKey: 'defaultModel', hintKey: 'defaultModelHint' },
+  { key: 'custom_models', labelKey: 'customModels', hintKey: 'customModelsHint' },
+  { key: 'auth_mode', labelKey: 'authMode', hintKey: 'authModeHint' },
   { key: 'request_timeout_seconds', labelKey: 'timeout', hintKey: 'secondsHint' },
   { key: 'api_key', labelKey: 'apiKey', hintKey: 'secretHint', secret: true, placeholderKey: 'replaceSecret' },
 ];
@@ -59,14 +70,23 @@ const NOTIFY_TYPES = [
 ] as const;
 
 function settingsToInitialValues(schema: SettingSchema[], settings: SettingVO[]) {
-  const values = new Map(settings.map((item) => [item.key, item.valueJson]));
+  const values = new Map(settings.map((item) => [item.key, unwrapJsonScalar(item.valueJson)]));
   return Object.fromEntries(schema.map((item) => [item.key, values.get(item.key) ?? '']));
 }
 
-function buildSettingItems(schema: SettingSchema[], values: Record<string, string | undefined>): SettingItem[] {
+const OPTIONAL_AI_KEYS = new Set(['provider', 'wire_protocol', 'base_url', 'custom_models', 'auth_mode']);
+
+function buildSettingItems(
+  schema: SettingSchema[],
+  values: Record<string, string | undefined>,
+  existingKeys?: Set<string>,
+): SettingItem[] {
   return schema.flatMap((item) => {
     const value = values[item.key] ?? '';
-    if (item.secret && (!value || /^\*+$/.test(value))) {
+    if (item.secret && (!value || /^\*+$/.test(value) || value.includes('****'))) {
+      return [];
+    }
+    if (OPTIONAL_AI_KEYS.has(item.key) && !value && !existingKeys?.has(item.key)) {
       return [];
     }
     return [{ key: item.key, valueJson: value, secret: Boolean(item.secret) }];
@@ -111,6 +131,9 @@ function AiSettingsTab() {
   const quotaQuery = useQuery({ queryKey: ['ai-quota'], queryFn: getAiQuota });
   const usageQuery = useQuery({ queryKey: ['ai-usage'], queryFn: listAiUsage });
   const settingsQuery = useSettingsGroup('AI', settingsForm, AI_SETTINGS);
+  const providersQuery = useQuery({ queryKey: ['model-providers'], queryFn: listModelProviders, retry: false });
+  const providers = providersQuery.data?.length ? providersQuery.data : MODEL_PROVIDER_PRESETS;
+  const customModels = Form.useWatch('custom_models', settingsForm);
 
   useEffect(() => {
     if (quotaQuery.data) {
@@ -126,13 +149,14 @@ function AiSettingsTab() {
     mutationFn: async () => {
       const quotaValues = await quotaForm.validateFields();
       const settingValues = settingsForm.getFieldsValue();
+      const existingKeys = new Set((settingsQuery.data ?? []).map((item) => item.key));
       await Promise.all([
         updateAiQuota({
           maxCalls: quotaValues.maxCalls ?? null,
           maxTokens: quotaValues.maxTokens ?? null,
           concurrencyLimit: quotaValues.concurrencyLimit ?? null,
         }),
-        updateSettings('AI', buildSettingItems(AI_SETTINGS, settingValues)),
+        updateSettings('AI', buildSettingItems(AI_SETTINGS, settingValues, existingKeys)),
       ]);
     },
     onSuccess: () => {
@@ -185,7 +209,48 @@ function AiSettingsTab() {
         <Col xs={24} lg={12}>
           <Card title={t('modelDefaults')} size="small">
             <Form form={settingsForm} layout="vertical">
-              <SettingFields schema={AI_SETTINGS} />
+              <ModelProviderFields
+                form={settingsForm}
+                providers={providers}
+                fieldNames={{
+                  provider: 'provider',
+                  wireProtocol: 'wire_protocol',
+                  baseUrl: 'base_url',
+                  model: 'default_model',
+                }}
+                customModelsCsv={customModels}
+                modelLabel={t('defaultModel')}
+                modelExtra={t('defaultModelHint')}
+                resetModelOnProviderChange={false}
+              />
+              <Form.Item label={t('customModels')} name="custom_models" extra={t('customModelsHint')}>
+                <Input placeholder={t('customModelsPlaceholder')} />
+              </Form.Item>
+              <Form.Item label={t('authMode')} name="auth_mode" extra={t('authModeHint')}>
+                <Select
+                  allowClear
+                  options={[
+                    { value: 'auth_token', label: t('authModeToken') },
+                    { value: 'api_key', label: t('authModeApiKey') },
+                  ]}
+                />
+              </Form.Item>
+              <Form.Item label={t('timeout')} name="request_timeout_seconds" extra={t('secondsHint')}>
+                <Input />
+              </Form.Item>
+              <Form.Item label={t('apiKey')} name="api_key" extra={t('secretHint')}>
+                <Input.Password
+                  placeholder={t('replaceSecret')}
+                  iconRender={(visible) => (
+                    <Button
+                      type="text"
+                      htmlType="button"
+                      aria-label={visible ? t('hideSecret') : t('showSecret')}
+                      icon={visible ? <AwStrokeIcon name="eye" /> : <EyeInvisibleOutlined aria-hidden="true" />}
+                    />
+                  )}
+                />
+              </Form.Item>
             </Form>
           </Card>
         </Col>
@@ -347,11 +412,18 @@ function SystemSettingsTab() {
 
 export function SettingsPage() {
   const { t } = useTranslation('settings');
+  const [searchParams, setSearchParams] = useSearchParams();
+  const tabParam = searchParams.get('tab');
+  const activeTab = tabParam === 'minimax' || tabParam === 'NOTIFY' || tabParam === 'SYSTEM' ? tabParam : 'AI';
+
   return (
     <Card className="aw-content-card" title={<PageHeading title={t('settings')} description={t('settingsDescription')} />}>
       <Tabs
+        activeKey={activeTab}
+        onChange={(key) => setSearchParams(key === 'AI' ? {} : { tab: key })}
         items={[
           { key: 'AI', label: t('aiTab'), children: <AiSettingsTab /> },
+          { key: 'minimax', label: t('minimaxTab'), children: <MiniMaxPlanPanel /> },
           { key: 'NOTIFY', label: t('notifyTab'), children: <NotifySettingsTab /> },
           { key: 'SYSTEM', label: t('systemTab'), children: <SystemSettingsTab /> },
         ]}

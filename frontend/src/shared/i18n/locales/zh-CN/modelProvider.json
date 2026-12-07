@@ -1,0 +1,31 @@
+{
+  "provider": {
+    "minimax_cn": "MiniMax（国内版）",
+    "minimax_global": "MiniMax（国际版）",
+    "anthropic": "Anthropic",
+    "openai": "OpenAI",
+    "custom": "自定义"
+  },
+  "protocol": {
+    "anthropic": "Anthropic 协议",
+    "openai": "OpenAI 协议"
+  },
+  "fields": {
+    "provider": "模型提供商",
+    "providerPlaceholder": "选择模型提供商",
+    "wireProtocol": "接口协议",
+    "wireProtocolPlaceholder": "选择接口协议",
+    "baseUrl": "API Base URL",
+    "baseUrlPlaceholder": "https://...",
+    "baseUrlDefaultHint": "留空使用默认地址：{{url}}",
+    "baseUrlCustomRequired": "自定义提供商必须填写以 http:// 或 https:// 开头的 Base URL",
+    "baseUrlInvalid": "请输入合法的 http:// 或 https:// 地址（不超过 512 个字符）",
+    "model": "默认模型",
+    "modelPlaceholder": "选择或输入模型 ID（如 MiniMax-M2.7）",
+    "modelRequired": "请输入或选择模型 ID",
+    "modelInvalid": "模型 ID 仅支持字母、数字及 . _ : / @ + -，且以字母或数字开头",
+    "injectModelEnv": "注入模型环境变量",
+    "injectModelEnvHint": "启动执行器时自动下发 Base URL 与模型变量（不含密钥，显式环境变量优先级更高）",
+    "credentialHint": "建议在环境变量中配置 {{envVar}} 作为凭据"
+  }
+}

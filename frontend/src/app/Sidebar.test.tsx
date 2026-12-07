@@ -31,7 +31,7 @@ const readyCapability: ScheduledTaskCapability = {
 const SETTINGS_PANEL_LABELS = [
   '数字员工', '小队', 'SDLC 流程', '执行器',
   '仓库', '记忆', '能力',
-  '状态模版', '环境变量', '平台集成',
+  '状态模版', '环境变量', '平台集成', 'AI 与模型',
   '成员管理', '项目配置备份',
   '审计日志',
 ];
@@ -298,6 +298,7 @@ describe('Sidebar helpers', () => {
       '/status-templates',
       '/settings/environment-variables',
       '/integrations',
+      '/settings/ai',
       '/settings/members',
       '/settings/backups',
       '/audit-logs',
@@ -305,6 +306,7 @@ describe('Sidebar helpers', () => {
     expect(SETTINGS_SPACE.items.map((item) => item.groupLabelKey)).toEqual([
       'nav.agentsGroup', 'nav.agentsGroup', 'nav.agentsGroup', 'nav.agentsGroup',
       'nav.knowledge', 'nav.knowledge', 'nav.knowledge',
+      'nav.groupDeliveryConfig',
       'nav.groupDeliveryConfig',
       'nav.groupDeliveryConfig',
       'nav.groupDeliveryConfig',

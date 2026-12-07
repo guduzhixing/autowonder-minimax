@@ -21,6 +21,7 @@
     "sdlc": "SDLC 流程",
     "statusTemplates": "状态模版",
     "integrations": "平台集成",
+    "aiSettings": "AI 与模型",
     "members": "成员管理",
     "backups": "项目配置备份",
     "environment": "环境变量",

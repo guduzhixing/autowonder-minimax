@@ -1,0 +1,123 @@
+{
+  "title": "MiniMax M Plan Scale 资源与用量",
+  "subtitle": "月度会员 5 小时滚动窗口与每周配额监控",
+  "cardTitle": "MiniMax M Plan Scale",
+  "manageLink": "配置与详情",
+  "configureNow": "立即配置",
+  "refresh": "刷新用量",
+  "testConnection": "测试连接",
+  "testSuccess": "连接测试成功，已获取最新配额",
+  "testFailed": "连接测试失败：{{detail}}",
+  "saveConfig": "保存 M Plan 配置",
+  "configSaved": "M Plan 配置已保存",
+  "adminOnlyTest": "仅工作区管理员可执行连接测试与修改配置",
+  "planSummary": "订阅概览",
+  "defaultTierName": "M Plan Scale（月度会员）",
+  "billingCycle": {
+    "MONTHLY": "按月订阅",
+    "YEARLY": "按年订阅"
+  },
+  "expiresAt": "到期日：{{date}}",
+  "daysRemaining": "剩余 {{days}} 天",
+  "intervalWindow": "5 小时滚动窗口",
+  "weeklyWindow": "每周配额",
+  "usedLabel": "已用 {{used}} / {{total}}",
+  "remainingLabel": "剩余 {{remaining}}",
+  "percentQuotaLabel": "剩余 {{remaining}}% · 已用 {{used}}%",
+  "unlimited": "不限额",
+  "resetIn": "{{time}}后重置",
+  "resetSoon": "即将重置",
+  "modelBreakdown": "各模型配额明细",
+  "modelName": {
+    "general": "通用资源池 ({{raw}})"
+  },
+  "columns": {
+    "model": "模型",
+    "interval": "5 小时窗口",
+    "weekly": "每周配额",
+    "status": "状态"
+  },
+  "weeklyStatus": {
+    "COUNTING": "计费中",
+    "EXHAUSTED": "已耗尽",
+    "UNLIMITED": "不限额",
+    "UNKNOWN": "未知"
+  },
+  "source": {
+    "LIVE": "实时",
+    "CACHE": "缓存",
+    "MOCK": "模拟数据",
+    "NONE": "未获取"
+  },
+  "keySource": {
+    "PLAN_SETTING": "M Plan 专用密钥",
+    "AI_SETTING": "AI 配置密钥",
+    "SERVER_PROPERTY": "服务端配置",
+    "ENV_MINIMAX_API_KEY": "环境变量 MINIMAX_API_KEY",
+    "ENV_ANTHROPIC_AUTH_TOKEN": "环境变量 ANTHROPIC_AUTH_TOKEN",
+    "NONE": "未配置"
+  },
+  "staleBadge": "缓存兜底（上游暂不可用）",
+  "throttledNotice": "刷新过于频繁，当前展示缓存结果",
+  "metaLine": "来源：{{source}} · 节点：{{host}} · 凭据：{{keySource}}（{{keyMasked}}）",
+  "fetchedAt": "更新于 {{time}}",
+  "states": {
+    "UNCONFIGURED": {
+      "title": "尚未配置 MiniMax M Plan Scale 凭据",
+      "description": "请在下方填写 Coding Plan 专用 API Key（以 sk-cp- 开头）并选择区域，或在平台环境变量/AI 配置中设置 MiniMax 密钥。"
+    },
+    "DISABLED": {
+      "title": "MiniMax M Plan Scale 监控已关闭",
+      "description": "如需查看 5 小时滚动窗口与每周配额，请在下方开启监控开关并保存。"
+    },
+    "COOKIE_REQUIRED": {
+      "title": "上游返回 1004（需要 Cookie / 端点不匹配）",
+      "description": "请确认使用 api.minimaxi.com（国内版）或 api.minimax.io（国际版）的 Coding Plan 端点，并填写以 sk-cp- 开头的 Coding Plan API Key；不要使用 www.minimaxi.com 网页端接口。"
+    },
+    "UNAUTHORIZED": {
+      "title": "MiniMax API Key 鉴权失败",
+      "description": "请检查密钥是否有效、未过期，且与所选区域（国内版 / 国际版）一致。"
+    },
+    "RATE_LIMITED": {
+      "title": "上游查询触发限流（HTTP 429）",
+      "description": "请稍后重试，或适当调大缓存 TTL（建议 60 秒以上）。"
+    },
+    "UPSTREAM_ERROR": {
+      "title": "获取 MiniMax 用量失败",
+      "description": "上游服务返回异常（{{detail}}），请检查网络或端点配置后重试。"
+    },
+    "NETWORK_ERROR": {
+      "title": "无法连接到 MiniMax 用量接口",
+      "description": "请检查服务器出网连通性或自定义端点地址是否正确。"
+    }
+  },
+  "configTitle": "MiniMax M Plan Scale 配置",
+  "fields": {
+    "enabled": "启用 M Plan 用量监控",
+    "region": "服务区域",
+    "regionOptions": {
+      "cn": "国内版（api.minimaxi.com）",
+      "global": "国际版（api.minimax.io）",
+      "custom": "自定义端点"
+    },
+    "remainsUrl": "自定义用量查询 URL",
+    "remainsUrlPlaceholder": "https://api.minimaxi.com/v1/api/openplatform/coding_plan/remains",
+    "remainsUrlRequired": "自定义区域必须填写有效的 http(s):// URL",
+    "apiKey": "Coding Plan API Key",
+    "apiKeyPlaceholder": "输入 sk-cp-... 密钥（留空或保持掩码则不修改）",
+    "apiKeyHint": "优先使用此密钥查询 M Plan 配额；保存后脱敏展示",
+    "tier": "订阅档位名称",
+    "tierPlaceholder": "M Plan Scale",
+    "billingCycle": "计费周期",
+    "expiresAt": "到期日期",
+    "expiresAtPlaceholder": "YYYY-MM-DD（如 2027-03-04）",
+    "expiresAtInvalid": "请输入 YYYY-MM-DD 格式的日期",
+    "usageSemantics": "usage_count 字段语义",
+    "usageSemanticsOptions": {
+      "remaining": "剩余次数（MiniMax 默认）",
+      "consumed": "已用次数"
+    },
+    "cacheTtl": "缓存有效期（秒）",
+    "cacheTtlHint": "范围 15 ~ 600 秒，默认 60 秒"
+  }
+}

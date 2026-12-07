@@ -155,8 +155,7 @@ describe('ExecutorListPage', () => {
     expect(within(dialog).queryByRole('button', { name: 'Increase Value' })).not.toBeInTheDocument();
     expect(within(dialog).queryByRole('button', { name: 'Decrease Value' })).not.toBeInTheDocument();
     expect(within(dialog).getByText('Platform memory (recommended)')).toBeInTheDocument();
-    expect(within(dialog).getByText('MiniMax-M4')).toBeInTheDocument();
-    expect(within(dialog).getByText('Medium')).toBeInTheDocument();
+    expect(within(dialog).getByLabelText('Claude model')).toHaveValue('MiniMax-M4');
     expect(page.getByRole('button', { name: 'Create executor' })).toBeInTheDocument();
     const concurrent = within(dialog).getByLabelText('Maximum concurrent tasks');
     await act(async () => { await user.clear(concurrent); });
@@ -712,11 +711,13 @@ describe('ExecutorListPage', () => {
     expect(screen.getByText('Qoder CLI CN')).toBeInTheDocument();
     expect(screen.getByText('Claude Code')).toBeInTheDocument();
     expect(screen.getByText('Codex CLI')).toBeInTheDocument();
+    expect(screen.getByText('OpenCode')).toBeInTheDocument();
     expect(screen.queryByText('Cursor CLI')).not.toBeInTheDocument();
     expect(screen.getByText('记忆模式')).toBeInTheDocument();
+    expect(screen.getByText('模型提供商')).toBeInTheDocument();
     expect(screen.getByText('Claude 模型')).toBeInTheDocument();
-    expect(screen.getByText('推理强度')).toBeInTheDocument();
-    expect(screen.getByText('上下文窗口')).toBeInTheDocument();
+    expect(screen.queryByText('推理强度')).not.toBeInTheDocument();
+    expect(screen.queryByText('上下文窗口')).not.toBeInTheDocument();
   });
 
   function mockAgent(id: number, name: string, squadNames: string[] | null = null) {
@@ -1099,8 +1100,8 @@ describe('ExecutorListPage', () => {
     expect(isClientKindMissing('CLAUDE_CODE')).toBe(false);
   });
 
-  it('restricts creatable client kinds to the registry order: Claude, Qoder CN, Qoder, Codex', () => {
-    expect(CREATABLE_CLIENT_KINDS.map((kind) => kind.value)).toEqual(['CLAUDE_CODE', 'QODER_CN_CLI', 'QODER_CLI', 'CODEX_CLI']);
+  it('restricts creatable client kinds to the registry order: Claude, Qoder CN, Qoder, Codex, OpenCode', () => {
+    expect(CREATABLE_CLIENT_KINDS.map((kind) => kind.value)).toEqual(['CLAUDE_CODE', 'QODER_CN_CLI', 'QODER_CLI', 'CODEX_CLI', 'OPENCODE']);
   });
 
   it('offers Claude Code, Qoder and Codex kinds in the create modal while the list keeps rendering legacy kinds', async () => {
@@ -2052,7 +2053,7 @@ describe('ExecutorListPage', () => {
 
   async function submitCreateForm(
     user: ReturnType<typeof userEvent.setup>,
-    options: { name: string; contextWindowLabel: string; clientKindLabel?: string },
+    options: { name: string; contextWindowLabel?: string; clientKindLabel?: string },
   ) {
     await user.click(await screen.findByRole('button', { name: /新建执行器/ }));
     const dialog = await findModalByTitle('新建执行器');
@@ -2064,9 +2065,11 @@ describe('ExecutorListPage', () => {
     // 归属 Agent 选项带小队后缀（默认 /api/squads 返回空数组即「未编队」）；创建成功后分组面板头
     // 会出现同样文本，故必须限定到下拉选项节点，否则连续创建第二个执行器时会多元素匹配。
     await user.click(await screen.findByText('Alpha（未编队）', { selector: '.ant-select-item-option-content' }));
-    await user.click(formItemSelect(dialog, '上下文窗口'));
-    // 限定到下拉选项节点：当前已选值（如 1M）会同时出现在选择框文本里，全局按文本找会多元素匹配
-    await user.click(await screen.findByText(options.contextWindowLabel, { selector: '.ant-select-item-option-content' }));
+    if (options.contextWindowLabel) {
+      await user.click(formItemSelect(dialog, '上下文窗口'));
+      // 限定到下拉选项节点：当前已选值（如 1M）会同时出现在选择框文本里，全局按文本找会多元素匹配
+      await user.click(await screen.findByText(options.contextWindowLabel, { selector: '.ant-select-item-option-content' }));
+    }
     await user.type(within(dialog).getByRole('textbox', { name: '执行器名称' }), options.name);
     await user.click(within(dialog).getByRole('button', { name: 'OK' }));
     return findModalByTitle('执行器创建成功');
@@ -2195,7 +2198,7 @@ describe('ExecutorListPage', () => {
   // 与 submitCreateForm 相同的创建流程，但依次点击多个类型卡片，用于验证家族切换时的整组重置
   async function submitCreateFormAfterKindSwitches(
     user: ReturnType<typeof userEvent.setup>,
-    options: { name: string; kindLabels: string[]; contextWindowLabel: string },
+    options: { name: string; kindLabels: string[]; contextWindowLabel?: string },
   ) {
     await user.click(await screen.findByRole('button', { name: /新建执行器/ }));
     const dialog = await findModalByTitle('新建执行器');
@@ -2204,8 +2207,10 @@ describe('ExecutorListPage', () => {
     }
     await user.click(formItemSelect(dialog, '归属 Agent'));
     await user.click(await screen.findByText('Alpha（未编队）', { selector: '.ant-select-item-option-content' }));
-    await user.click(formItemSelect(dialog, '上下文窗口'));
-    await user.click(await screen.findByText(options.contextWindowLabel, { selector: '.ant-select-item-option-content' }));
+    if (options.contextWindowLabel) {
+      await user.click(formItemSelect(dialog, '上下文窗口'));
+      await user.click(await screen.findByText(options.contextWindowLabel, { selector: '.ant-select-item-option-content' }));
+    }
     await user.type(within(dialog).getByRole('textbox', { name: '执行器名称' }), options.name);
     await user.click(within(dialog).getByRole('button', { name: 'OK' }));
     return findModalByTitle('执行器创建成功');
@@ -2218,7 +2223,7 @@ describe('ExecutorListPage', () => {
     renderPage();
 
     const issuedDialog = await submitCreateForm(user, {
-      name: 'codex-runner', contextWindowLabel: '1M', clientKindLabel: 'Codex CLI',
+      name: 'codex-runner', clientKindLabel: 'Codex CLI',
     });
     expect(previewedCommand(issuedDialog)).toContain('--provider codex');
     await closeIssuedDialogWithoutCopying(user, issuedDialog);
@@ -2226,8 +2231,10 @@ describe('ExecutorListPage', () => {
     expect(createBodies).toHaveLength(1);
     expect(createBodies[0]).toMatchObject({
       name: 'codex-runner', clientKind: 'CODEX_CLI', memoryMode: 'platform',
-      model: 'MiniMax-M4', reasoningEffort: 'medium', contextWindow: '1000000',
+      model: 'MiniMax-M4', reasoningEffort: 'medium',
+      modelProvider: 'minimax_cn', modelWireProtocol: 'openai',
     });
+    expect(createBodies[0]).not.toHaveProperty('contextWindow');
     expect(unexpectedLocalStorageKeys()).toEqual([]);
   }, CREATE_FLOW_TIMEOUT);
 
@@ -2242,13 +2249,15 @@ describe('ExecutorListPage', () => {
 
     // Qoder -> Codex：Qoder 的 auto 不得残留，整组回到 MiniMax 默认
     const firstIssued = await submitCreateFormAfterKindSwitches(user, {
-      name: 'switch-to-codex', kindLabels: ['Qoder CLI', 'Codex CLI'], contextWindowLabel: '1M',
+      name: 'switch-to-codex', kindLabels: ['Qoder CLI', 'Codex CLI'],
     });
     await closeIssuedDialogWithoutCopying(user, firstIssued);
     expect(createBodies[0]).toMatchObject({
       name: 'switch-to-codex', clientKind: 'CODEX_CLI',
-      model: 'MiniMax-M4', reasoningEffort: 'medium', contextWindow: '1000000',
+      model: 'MiniMax-M4', reasoningEffort: 'medium',
+      modelProvider: 'minimax_cn', modelWireProtocol: 'openai',
     });
+    expect(createBodies[0]).not.toHaveProperty('contextWindow');
 
     // Codex -> Qoder：MiniMax-M4 不得残留，整组回到 Qoder 默认（auto）
     const secondIssued = await submitCreateFormAfterKindSwitches(user, {
@@ -2366,9 +2375,13 @@ describe('ExecutorListPage', () => {
     await user.click(within(dialog).getByRole('button', { name: '保存配置' }));
 
     expect(await screen.findByText('启动配置已保存，请使用新启动命令重启执行器使配置生效')).toBeInTheDocument();
-    await waitFor(() => expect(putBody).toMatchObject({ memoryMode: 'none' }));
-    // 非 Qoder 执行器不携带 Qoder 专有字段
-    expect(putBody).not.toHaveProperty('model');
+    await waitFor(() => expect(putBody).toMatchObject({
+      memoryMode: 'none',
+      modelProvider: 'minimax_cn',
+      modelWireProtocol: 'anthropic',
+    }));
+    // CLAUDE_CODE 不携带 Qoder 专有字段 reasoningEffort / contextWindow
+    expect(putBody).not.toHaveProperty('reasoningEffort');
     expect(putBody).not.toHaveProperty('contextWindow');
   });
 
@@ -2797,9 +2810,13 @@ describe('ExecutorListPage', () => {
     expect(cmd).toContain('--memory-mode provider-local');
     expect(cmd).not.toContain('--model');
     expect(cmd).not.toContain('--context-window');
-    // PUT 载荷只含 memoryMode + version，不带 model/reasoningEffort/contextWindow
-    expect(putBody).toMatchObject({ memoryMode: 'provider-local', version: 3 });
-    expect(putBody).not.toHaveProperty('model');
+    // PUT 载荷含 memoryMode + provider 绑定 + version，不带 reasoningEffort/contextWindow
+    expect(putBody).toMatchObject({
+      memoryMode: 'provider-local',
+      modelProvider: 'minimax_cn',
+      modelWireProtocol: 'anthropic',
+      version: 3,
+    });
     expect(putBody).not.toHaveProperty('reasoningEffort');
     expect(putBody).not.toHaveProperty('contextWindow');
   });

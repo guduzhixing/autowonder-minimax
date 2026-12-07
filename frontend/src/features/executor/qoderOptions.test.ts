@@ -74,10 +74,13 @@ it('resolves current-locale fallback options without changing defaults or catalo
 });
 
 describe('claude (MiniMax) model helpers', () => {
-  it('offers exactly the two MiniMax models with MiniMax-M4 as default', () => {
-    expect(resolveClaudeModelOptions().map(({ value }) => value)).toEqual(['MiniMax-M4', 'MiniMax-M3.1-Flash']);
+  it('offers confirmed MiniMax models with MiniMax-M4 as default', () => {
+    expect(resolveClaudeModelOptions().map(({ value }) => value)).toEqual([
+      'MiniMax-M4', 'MiniMax-M3.1-Flash',
+      'MiniMax-M2.7', 'MiniMax-M2.7-highspeed', 'MiniMax-M2.5', 'MiniMax-M2.5-highspeed', 'MiniMax-M2.1',
+    ]);
     expect(chooseClaudeModel(resolveClaudeModelOptions(), undefined)).toBe('MiniMax-M4');
-    expect(chooseClaudeModel(resolveClaudeModelOptions(), 'MiniMax-M3.1-Flash')).toBe('MiniMax-M3.1-Flash');
+    expect(chooseClaudeModel(resolveClaudeModelOptions(), 'MiniMax-M2.5')).toBe('MiniMax-M2.5');
     // Qoder 的 auto 等旧值不得串入 Claude 家族
     expect(chooseClaudeModel(resolveClaudeModelOptions(), 'auto')).toBe('MiniMax-M4');
   });
@@ -85,6 +88,8 @@ describe('claude (MiniMax) model helpers', () => {
   it('recognizes only MiniMax ids as claude-family models', () => {
     expect(isClaudeModel('MiniMax-M4')).toBe(true);
     expect(isClaudeModel('MiniMax-M3.1-Flash')).toBe(true);
+    expect(isClaudeModel('MiniMax-M2.7')).toBe(true);
+    expect(isClaudeModel('MiniMax-M2.5-highspeed')).toBe(true);
     expect(isClaudeModel('auto')).toBe(false);
     expect(isClaudeModel('mmodel')).toBe(false);
     expect(isClaudeModel(null)).toBe(false);

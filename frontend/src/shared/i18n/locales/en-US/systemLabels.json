@@ -30,6 +30,13 @@
   },
   "envPreset": {
     "qoder": "Qoder API key (PAT) used by executors to authenticate at startup without a browser login on the machine",
-    "qodercn": "Qoder CN API key (PAT) used by executors to authenticate at startup without a browser login on the machine"
+    "qodercn": "Qoder CN API key (PAT) used by executors to authenticate at startup without a browser login on the machine",
+    "minimaxApiKey": "MiniMax API / Coding Plan key for M Plan quota queries and executor authentication",
+    "anthropicAuthToken": "Anthropic-compatible Bearer token (recommended for MiniMax)",
+    "anthropicApiKey": "Anthropic API Key (x-api-key header mode)",
+    "anthropicBaseUrl": "Anthropic-compatible Base URL (defaults to MiniMax China)",
+    "anthropicModel": "Default model ID for Anthropic-compatible protocol",
+    "openaiApiKey": "OpenAI-compatible API Key",
+    "openaiBaseUrl": "OpenAI-compatible Base URL (defaults to MiniMax China)"
   }
 }

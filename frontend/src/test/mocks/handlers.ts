@@ -1,8 +1,14 @@
 import { http, HttpResponse } from 'msw';
+import { MODEL_PROVIDER_PRESETS } from '@/features/modelProvider/presets';
+import { EXECUTOR_PROVIDER_REGISTRY, resolveClientKindCapabilities } from '@/features/executor/executorOptions';
 
 type StoredLaunchConfig = {
   modelUpgradePolicy?: import('@/features/executor/api').ModelUpgradePolicy | null;
   model: string | null;
+  modelProvider?: string | null;
+  modelWireProtocol?: string | null;
+  modelBaseUrl?: string | null;
+  injectModelEnv?: boolean | null;
   reasoningEffort: string | null;
   contextWindow: string | null;
   memoryMode: string | null;
@@ -472,9 +478,13 @@ export const handlers = [
     }
     const next: StoredLaunchConfig = {
       ...current,
-      model: body.model ?? null,
-      reasoningEffort: body.reasoningEffort ?? null,
-      contextWindow: body.contextWindow ?? null,
+      model: body.model !== undefined ? body.model : current.model,
+      modelProvider: body.modelProvider !== undefined ? body.modelProvider : current.modelProvider,
+      modelWireProtocol: body.modelWireProtocol !== undefined ? body.modelWireProtocol : current.modelWireProtocol,
+      modelBaseUrl: body.modelBaseUrl !== undefined ? body.modelBaseUrl : current.modelBaseUrl,
+      injectModelEnv: body.injectModelEnv !== undefined ? body.injectModelEnv : current.injectModelEnv,
+      reasoningEffort: body.reasoningEffort !== undefined ? body.reasoningEffort : null,
+      contextWindow: body.contextWindow !== undefined ? body.contextWindow : null,
       memoryMode: body.memoryMode ?? null,
       version: current.version + 1,
     };
@@ -1053,8 +1063,91 @@ export const handlers = [
       traceId: null,
     });
   }),
+  http.get('/api/model-providers', () => {
+    return HttpResponse.json({
+      success: true,
+      code: '0',
+      message: '',
+      traceId: null,
+      data: MODEL_PROVIDER_PRESETS,
+    });
+  }),
+  http.get('/api/executor-client-kinds', () => {
+    return HttpResponse.json({
+      success: true,
+      code: '0',
+      message: '',
+      traceId: null,
+      data: EXECUTOR_PROVIDER_REGISTRY.map((d) => ({
+        clientKind: d.clientKind,
+        provider: d.provider ?? d.clientKind.toLowerCase(),
+        label: d.clientKind,
+        creatable: d.creatable,
+        modelSource: d.modelSource,
+        supportsModelProvider: d.supportsModelProvider,
+        defaultWireProtocol: d.defaultWireProtocol ?? null,
+        defaultModelProvider: d.defaultModelProvider ?? null,
+        launchArgPolicy: d.launchArgPolicy,
+      })),
+    });
+  }),
+  http.get('/api/executors/launch-options', ({ request }) => {
+    const url = new URL(request.url);
+    const clientKind = url.searchParams.get('clientKind') ?? 'CLAUDE_CODE';
+    const caps = resolveClientKindCapabilities(clientKind);
+    return HttpResponse.json({
+      success: true,
+      code: '0',
+      message: '',
+      traceId: null,
+      data: {
+        clientKind,
+        provider: caps?.catalogProvider ?? clientKind.toLowerCase(),
+        modelSource: caps?.modelSource ?? 'FREEFORM',
+        allowCustomModel: caps?.allowCustomModel ?? true,
+        launchArgPolicy: caps?.launchArgPolicy ?? { model: false, reasoningEffort: false, contextWindow: false, tokenAware: false },
+        persistsModel: caps?.persistsModel ?? true,
+        supportsModelProvider: caps?.supportsModelProvider ?? false,
+        defaultWireProtocol: caps?.defaultWireProtocol ?? null,
+        defaultModelProvider: caps?.defaultModelProvider ?? null,
+        defaultModel: caps?.defaultModel ?? null,
+        models: [],
+        modelProviders: MODEL_PROVIDER_PRESETS,
+      },
+    });
+  }),
   // 阶段耗时工作区视图先探测只读概览；默认模拟旧后端 404，客户端回退为单请求，分片用例按需覆盖。
   http.get('/api/insights/stage-duration/plan', () => {
     return HttpResponse.json({ success: false, code: '404', message: 'Not Found', traceId: null }, { status: 404 });
+  }),
+  http.get('/api/ai-usage/minimax-plan', () => {
+    return HttpResponse.json({
+      success: true,
+      code: '0',
+      message: '',
+      traceId: null,
+      data: {
+        state: 'DISABLED',
+        source: 'NONE',
+        errorKind: null,
+        upstreamStatusCode: null,
+        upstreamStatusMessage: null,
+        httpStatus: null,
+        region: 'cn',
+        endpointHost: null,
+        keyConfigured: false,
+        keySource: 'NONE',
+        keyMasked: null,
+        usageSemantics: 'REMAINING',
+        plan: null,
+        fetchedAt: null,
+        cacheTtlSeconds: 60,
+        nextRefreshAllowedAt: null,
+        stale: false,
+        throttled: false,
+        summary: null,
+        models: [],
+      },
+    });
   }),
 ];
